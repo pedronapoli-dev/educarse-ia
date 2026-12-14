@@ -85,6 +85,11 @@ STRIPE_PRICE_ID_PRO=<price_...> (opcional por enquanto)
 YOUTUBE_API_KEY=<key> (opcional, degrada graciosamente)
 ```
 
+**Portal de assinatura (Stripe):** quem já assina é levado ao Customer Portal em vez de abrir um
+segundo checkout. Configure em Stripe → Settings → Billing → Customer portal, nos modos live e
+test. A troca de plano vem **desligada** por padrão: ative-a e inclua os preços oferecidos, senão
+quem já assina só consegue cancelar. Se o portal não abrir, `/api/checkout` responde 502.
+
 **Importante:** Railway define a variável `PORT` automaticamente. Se conflitar, remover o `PORT=3001` manual e deixar o Railway gerenciar.
 
 ### 3.4 Domínio customizado

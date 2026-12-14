@@ -1,20 +1,26 @@
 import { FastifyPluginAsync } from 'fastify'
-import Stripe from 'stripe'
-import { supabase } from '../lib/supabase'
-import type { UserPlan } from '@educarseia/types'
+import type Stripe from 'stripe'
+import { stripe } from '../lib/stripe'
+import { syncPlan } from '../services/billingService'
 
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, { apiVersion: '2024-04-10' })
+interface BillingChange {
+  customerId: string
+  userId?: string
+}
 
-// Mapeia Price ID → tier do plano
-const resolvePlan = (priceId: string | null): UserPlan => {
-  if (!priceId) return 'free'
-  const map: Record<string, UserPlan> = {
-    [process.env.STRIPE_PRICE_ID_BASIC ?? '']: 'basic',
-    [process.env.STRIPE_PRICE_ID_PRO   ?? '']: 'pro',
-    [process.env.STRIPE_PRICE_ID_MAX   ?? '']: 'max',
-    [process.env.STRIPE_PRICE_ID_BETA  ?? '']: 'beta',
+const readBillingChange = (event: Stripe.Event): BillingChange | null => {
+  switch (event.type) {
+    case 'checkout.session.completed': {
+      const { customer, metadata } = event.data.object
+      if (!customer || !metadata?.user_id) return null
+      return { customerId: customer as string, userId: metadata.user_id }
+    }
+    case 'customer.subscription.updated':
+    case 'customer.subscription.deleted':
+      return { customerId: event.data.object.customer as string }
+    default:
+      return null
   }
-  return map[priceId] ?? 'pro'  // fallback conservador
 }
 
 export const webhookRoutes: FastifyPluginAsync = async (fastify) => {
@@ -24,41 +30,22 @@ export const webhookRoutes: FastifyPluginAsync = async (fastify) => {
     try { event = stripe.webhooks.constructEvent(request.rawBody ?? Buffer.alloc(0), sig, process.env.STRIPE_WEBHOOK_SECRET!) }
     catch { return reply.status(400).send({ error: 'Assinatura inválida' }) }
 
-    if (event.type === 'checkout.session.completed') {
-      const session  = event.data.object as Stripe.Checkout.Session
-      const userId   = session.metadata?.user_id
-      if (!userId) return { received: true }
+    const change = readBillingChange(event)
+    if (!change) return { received: true }
 
-      // Busca o price_id da subscription para mapear o tier correto
-      let plan: UserPlan = 'pro'
-      if (session.subscription) {
-        const sub = await stripe.subscriptions.retrieve(session.subscription as string)
-        const priceId = sub.items.data[0]?.price.id ?? null
-        plan = resolvePlan(priceId)
+    try {
+      const { userFound, openSubscriptions } = await syncPlan(change.customerId, change.userId)
+      // Reenviar não resolveria estes dois casos: alguém precisa olhar
+      if (change.userId && !userFound) {
+        fastify.log.error({ eventId: event.id, ...change }, 'Checkout pago por um usuário que não existe')
       }
-
-      await supabase
-        .from('users')
-        .update({ plan, stripe_customer_id: session.customer as string })
-        .eq('id', userId)
-    }
-
-    if (event.type === 'customer.subscription.updated') {
-      const sub     = event.data.object as Stripe.Subscription
-      const priceId = sub.items.data[0]?.price.id ?? null
-      const plan    = resolvePlan(priceId)
-      await supabase
-        .from('users')
-        .update({ plan })
-        .eq('stripe_customer_id', sub.customer as string)
-    }
-
-    if (event.type === 'customer.subscription.deleted') {
-      const sub = event.data.object as Stripe.Subscription
-      await supabase
-        .from('users')
-        .update({ plan: 'free' })
-        .eq('stripe_customer_id', sub.customer as string)
+      if (openSubscriptions > 1) {
+        fastify.log.error({ eventId: event.id, ...change, openSubscriptions }, 'Cliente com mais de uma assinatura')
+      }
+    } catch (err) {
+      // Qualquer status fora de 2xx faz a Stripe reenviar o evento
+      fastify.log.error({ eventId: event.id, ...change, err }, 'Falha ao processar evento da Stripe')
+      return reply.status(500).send({ error: 'Erro ao processar evento.' })
     }
 
     return { received: true }
