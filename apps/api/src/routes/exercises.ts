@@ -3,7 +3,7 @@ import type { PlanPhase, UserPlan } from '@educarseia/types'
 import { supabase } from '../lib/supabase'
 import { getUserId } from '../plugins/auth'
 import { generateAndSaveExercises, answerExercise } from '../services/exerciseService'
-import { checkAndIncrementApiCall } from '../lib/limits'
+import { checkAndIncrementApiCall, runWithApiCallRefund } from '../lib/limits'
 import { isPlanOwnedByUser } from '../lib/plan-ownership'
 
 export const exercisesRoutes: FastifyPluginAsync = async (fastify) => {
@@ -25,9 +25,9 @@ export const exercisesRoutes: FastifyPluginAsync = async (fastify) => {
     const callResult = await checkAndIncrementApiCall(userId, (user?.plan ?? 'free') as UserPlan)
     if (!callResult.allowed) return reply.status(402).send(callResult.limited)
 
-    const exercises = await generateAndSaveExercises({ userId, planId: request.body.plan_id,
+    const exercises = await runWithApiCallRefund(userId, () => generateAndSaveExercises({ userId, planId: request.body.plan_id,
       topic: request.body.topic, subjectName: request.body.subject_name, course: request.body.course,
-      count: request.body.count, bloomLevel: request.body.bloom_level, planPhase: request.body.plan_phase as PlanPhase | undefined })
+      count: request.body.count, bloomLevel: request.body.bloom_level, planPhase: request.body.plan_phase as PlanPhase | undefined }))
 
     return reply.status(201).send({ exercises, ...(callResult.warning ?? {}) })
   })

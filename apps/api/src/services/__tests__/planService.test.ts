@@ -113,7 +113,7 @@ describe('generateAndSavePlan', () => {
     expect(mockFrom).toHaveBeenCalledWith('subjects')
     expect(mockFrom).toHaveBeenCalledWith('plans')
     expect(mockGenerate).toHaveBeenCalledTimes(1)
-    expect(mockRpc).toHaveBeenCalledWith('increment_plans_count', { user_id_param: 'u1' })
+    expect(mockRpc).not.toHaveBeenCalled()
     expect(result).toEqual(basePlan)
   })
 

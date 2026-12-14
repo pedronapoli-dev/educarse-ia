@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify'
 import { supabase } from '../lib/supabase'
 import { getUserId } from '../plugins/auth'
-import { checkPlansLimit, getEmentarioSelectionLimit } from '../lib/limits'
+import { checkPlansLimit, countUserPlans, getEmentarioSelectionLimit } from '../lib/limits'
 import {
   completeEmentarioEntries,
   MAX_OCR_PAGES,
@@ -50,8 +50,8 @@ const PDF_ERROR_RESPONSES: Record<PdfProcessingErrorCode, { status: number; erro
 }
 
 const getUserPlanUsage = async (userId: string): Promise<{ plan: UserPlan; plansCount: number }> => {
-  const { data } = await supabase.from('users').select('plan, plans_count').eq('id', userId).single()
-  return { plan: (data?.plan ?? 'free') as UserPlan, plansCount: data?.plans_count ?? 0 }
+  const { data } = await supabase.from('users').select('plan').eq('id', userId).single()
+  return { plan: (data?.plan ?? 'free') as UserPlan, plansCount: await countUserPlans(userId) }
 }
 
 const sendParseOutcome = async (

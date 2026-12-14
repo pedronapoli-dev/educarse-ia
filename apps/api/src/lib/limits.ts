@@ -49,6 +49,53 @@ export const getEmentarioSelectionLimit = (plan: UserPlan, plansCount: number): 
   return Math.min(MAX_EMENTARIO_SELECTION, Math.max(0, maxPlans - plansCount))
 }
 
+// ── Contagem de planos ────────────────────────────────────────────────────────
+
+// Fonte da verdade: os planos que o aluno tem agora. Excluir um plano libera a vaga.
+export const countUserPlans = async (userId: string): Promise<number> => {
+  const { count, error } = await supabase
+    .from('plans')
+    .select('id', { count: 'exact', head: true })
+    .eq('user_id', userId)
+  if (error) throw error
+  return count ?? 0
+}
+
+// ── Estorno de API calls ──────────────────────────────────────────────────────
+
+// Devolve a chamada consumida por checkAndIncrementApiCall quando a geração falha.
+export const refundApiCall = async (userId: string): Promise<void> => {
+  const { data: user, error } = await supabase
+    .from('users')
+    .select('api_calls_this_month')
+    .eq('id', userId)
+    .single()
+
+  if (error || !user) {
+    console.error('[limits] refundApiCall: falha ao ler uso:', error?.message ?? 'usuário não encontrado')
+    return
+  }
+
+  const currentCalls = user.api_calls_this_month as number
+  if (currentCalls <= 0) return
+
+  const { error: updateError } = await supabase
+    .from('users')
+    .update({ api_calls_this_month: currentCalls - 1 })
+    .eq('id', userId)
+  if (updateError) console.error('[limits] refundApiCall: falha ao estornar:', updateError.message)
+}
+
+// Executa uma geração já contabilizada; estorna a chamada se ela falhar e repropaga o erro.
+export const runWithApiCallRefund = async <T>(userId: string, run: () => Promise<T>): Promise<T> => {
+  try {
+    return await run()
+  } catch (error: unknown) {
+    await refundApiCall(userId)
+    throw error
+  }
+}
+
 // ── Verificação e incremento de API calls ────────────────────────────────────
 
 export interface ApiCallResult {

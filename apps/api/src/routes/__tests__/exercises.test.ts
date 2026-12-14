@@ -47,6 +47,7 @@ vi.mock('../../lib/supabase', () => ({
 
 vi.mock('../../lib/limits', () => ({
   checkAndIncrementApiCall: mockCheckAndIncrementApiCall,
+  runWithApiCallRefund: (_userId: string, run: () => Promise<unknown>) => run(),
 }))
 
 vi.mock('../../lib/plan-ownership', () => ({

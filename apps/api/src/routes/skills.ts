@@ -5,7 +5,7 @@ import { runCheckin }       from '../services/checkinService'
 import { runRecalibration } from '../services/recalibrateService'
 import { supabase }         from '../lib/supabase'
 import { getUserId }        from '../plugins/auth'
-import { checkAndIncrementApiCall } from '../lib/limits'
+import { checkAndIncrementApiCall, runWithApiCallRefund } from '../lib/limits'
 import { checkSkillCooldown, recordSkillUsage } from '../lib/cooldowns'
 import { isPlanOwnedByUser } from '../lib/plan-ownership'
 
@@ -52,7 +52,7 @@ export const skillsRoutes: FastifyPluginAsync = async (fastify) => {
     const callResult = await checkAndIncrementApiCall(userId, (user?.plan ?? 'free') as UserPlan)
     if (!callResult.allowed) return reply.status(402).send(callResult.limited)
 
-    const result = await runDiagnosis({
+    const result = await runWithApiCallRefund(userId, () => runDiagnosis({
       subjectName:         request.body.subject_name,
       topics:              request.body.topics,
       priorKnowledgeLevel: request.body.prior_knowledge_level,
@@ -61,7 +61,7 @@ export const skillsRoutes: FastifyPluginAsync = async (fastify) => {
       applicationContext:  request.body.application_context,
       weeklyHours:         request.body.weekly_hours,
       examDate:            request.body.exam_date,
-    })
+    }))
     return reply.status(200).send({ diagnostic: result, ...(callResult.warning ?? {}) })
   })
 
@@ -121,7 +121,7 @@ export const skillsRoutes: FastifyPluginAsync = async (fastify) => {
     const callResult = await checkAndIncrementApiCall(userId, (user?.plan ?? 'free') as UserPlan)
     if (!callResult.allowed) return reply.status(402).send(callResult.limited)
 
-    const result = await runCheckin({
+    const result = await runWithApiCallRefund(userId, () => runCheckin({
       week:                   request.body.week,
       topicsCovered:          request.body.topics_covered,
       masteryCriteriaResults: request.body.mastery_criteria_results,
@@ -130,7 +130,7 @@ export const skillsRoutes: FastifyPluginAsync = async (fastify) => {
       hoursStudiedThisWeek:   request.body.hours_studied_this_week,
       hoursPlannedThisWeek:   request.body.hours_planned_this_week,
       applicationContext:     request.body.application_context,
-    }, planId ? { userId, planId } : undefined)
+    }, planId ? { userId, planId } : undefined))
 
     await recordSkillUsage(userId, planId, 'checkin')
 
@@ -186,7 +186,7 @@ export const skillsRoutes: FastifyPluginAsync = async (fastify) => {
     const callResult = await checkAndIncrementApiCall(userId, (user?.plan ?? 'free') as UserPlan)
     if (!callResult.allowed) return reply.status(402).send(callResult.limited)
 
-    const result = await runRecalibration({
+    const result = await runWithApiCallRefund(userId, () => runRecalibration({
       blockedTopic:       request.body.blocked_topic,
       blockType:          request.body.block_type,
       weeksCurrent:       request.body.weeks_current,
@@ -195,7 +195,7 @@ export const skillsRoutes: FastifyPluginAsync = async (fastify) => {
       topicsDone:         request.body.topics_done,
       applicationContext: request.body.application_context,
       currentScaffolding: request.body.current_scaffolding,
-    }, planId ? { userId, planId } : undefined)
+    }, planId ? { userId, planId } : undefined))
 
     await recordSkillUsage(userId, planId, 'recalibrate')
 

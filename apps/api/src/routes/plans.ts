@@ -2,7 +2,7 @@ import { FastifyPluginAsync } from 'fastify'
 import { supabase } from '../lib/supabase'
 import { getUserId } from '../plugins/auth'
 import { generateAndSavePlan, completeSession } from '../services/planService'
-import { checkPlansLimit } from '../lib/limits'
+import { checkAndIncrementApiCall, checkPlansLimit, countUserPlans, runWithApiCallRefund } from '../lib/limits'
 import type { UserPlan } from '@educarseia/types'
 
 export const plansRoutes: FastifyPluginAsync = async (fastify) => {
@@ -44,12 +44,19 @@ export const plansRoutes: FastifyPluginAsync = async (fastify) => {
       } } },
   }, async (request, reply) => {
     const userId = getUserId(request)
-    const { data: user } = await supabase.from('users').select('plan, plans_count').eq('id', userId).single()
-    const limitResult = await checkPlansLimit(userId, (user?.plan ?? 'free') as UserPlan, user?.plans_count ?? 0)
+    const { data: user } = await supabase.from('users').select('plan').eq('id', userId).single()
+    const userPlan = (user?.plan ?? 'free') as UserPlan
+
+    const limitResult = await checkPlansLimit(userId, userPlan, await countUserPlans(userId))
     if (!limitResult.allowed)
       return reply.status(402).send(limitResult.limited)
+
+    const callResult = await checkAndIncrementApiCall(userId, userPlan)
+    if (!callResult.allowed)
+      return reply.status(402).send(callResult.limited)
+
     const sp = request.body.student_profile
-    const plan = await generateAndSavePlan({
+    const plan = await runWithApiCallRefund(userId, () => generateAndSavePlan({
       userId, subjectId: request.body.subject_id,
       hoursPerDay: request.body.hours_per_day, daysPerWeek: request.body.days_per_week,
       examDate: request.body.exam_date, course: request.body.course,
@@ -58,8 +65,8 @@ export const plansRoutes: FastifyPluginAsync = async (fastify) => {
       priorKnowledgeLevel: sp?.prior_knowledge_level,
       learningFormats:     sp?.learning_formats,
       applicationContext:  sp?.application_context,
-    })
-    return reply.status(201).send({ plan })
+    }))
+    return reply.status(201).send({ plan, ...(callResult.warning ?? {}) })
   })
 
   fastify.get('/', { preHandler: [fastify.authenticate] }, async (request) => {

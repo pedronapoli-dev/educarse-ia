@@ -17,7 +17,7 @@ const {
   mockParseSubjectFromText, mockParseSubjectFromPdf, mockSaveSubject, mockCompleteEmentarioEntries,
   MockPdfProcessingError,
 } = vi.hoisted(() => {
-  type Result = { data: unknown; error: unknown }
+  type Result = { data: unknown; error: unknown; count?: number | null }
   const queue: Result[] = []
   const next = (): Result => queue.shift() ?? { data: null, error: null }
 
@@ -118,7 +118,8 @@ describe('POST /api/subjects/upload', () => {
 
   it('retorna a lista de disciplinas e o teto do usuário quando PDF é ementário', async () => {
     mockParseSubjectFromPdf.mockResolvedValueOnce({ kind: 'ementario', entries: ementarioEntries })
-    supabaseMock.queueResult({ data: { plan: 'free', plans_count: 1 }, error: null })
+    supabaseMock.queueResult({ data: { plan: 'free' }, error: null })
+    supabaseMock.queueResult({ data: null, error: null, count: 1 })
 
     const form = new FormData()
     form.append('file', new Blob([Buffer.from('%PDF-1.4')], { type: 'application/pdf' }), 'ementario.pdf')
@@ -203,7 +204,8 @@ describe('POST /api/subjects/text', () => {
   it('retorna a lista de disciplinas quando texto é ementário', async () => {
     const text = 'ementário com 2 disciplinas detalhadas '.repeat(3)
     mockParseSubjectFromText.mockResolvedValueOnce({ kind: 'ementario', entries: ementarioEntries })
-    supabaseMock.queueResult({ data: { plan: 'pro', plans_count: 30 }, error: null })
+    supabaseMock.queueResult({ data: { plan: 'pro' }, error: null })
+    supabaseMock.queueResult({ data: null, error: null, count: 30 })
 
     const app = await buildApp()
     const res = await app.inject({ method: 'POST', url: '/api/subjects/text', payload: { text } })
@@ -228,7 +230,8 @@ describe('POST /api/subjects/ementario/complete', () => {
   const completeUrl = '/api/subjects/ementario/complete'
 
   it('completa com IA apenas as disciplinas escolhidas', async () => {
-    supabaseMock.queueResult({ data: { plan: 'pro', plans_count: 3 }, error: null })
+    supabaseMock.queueResult({ data: { plan: 'pro' }, error: null })
+    supabaseMock.queueResult({ data: null, error: null, count: 3 })
     mockCompleteEmentarioEntries.mockResolvedValueOnce([parsedSubject])
 
     const app = await buildApp()
@@ -240,7 +243,8 @@ describe('POST /api/subjects/ementario/complete', () => {
   })
 
   it('retorna 402 sem chamar a IA quando a escolha excede o saldo de planos', async () => {
-    supabaseMock.queueResult({ data: { plan: 'free', plans_count: 1 }, error: null })
+    supabaseMock.queueResult({ data: { plan: 'free' }, error: null })
+    supabaseMock.queueResult({ data: null, error: null, count: 1 })
     const entries = [{ source_text: validSourceText }, { source_text: validSourceText }]
 
     const app = await buildApp()
