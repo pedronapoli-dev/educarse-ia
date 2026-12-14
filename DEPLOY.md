@@ -92,6 +92,11 @@ quem já assina só consegue cancelar. Se o portal não abrir, `/api/checkout` r
 
 **Importante:** Railway define a variável `PORT` automaticamente. Se conflitar, remover o `PORT=3001` manual e deixar o Railway gerenciar.
 
+**Limite de requisições:** a API permite 60 requisições por minuto por cliente, identificado pelo
+header `X-Real-IP`, que o proxy da Railway preenche. Se um proxy ou CDN (ex.: Cloudflare) for colocado
+na frente da API, confira antes se esse header continua trazendo o IP do usuário. A contagem fica na
+memória do processo: com mais de uma réplica, cada uma conta separadamente.
+
 ### 3.4 Domínio customizado
 
 Settings → Networking → Custom Domain → `api.educarse-ia.com.br`

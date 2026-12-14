@@ -3,7 +3,6 @@ import Fastify from 'fastify'
 import cors from '@fastify/cors'
 import multipart from '@fastify/multipart'
 import jwt, { type FastifyJWTOptions } from '@fastify/jwt'
-import rateLimit from '@fastify/rate-limit'
 import rawBody from 'fastify-raw-body'
 
 interface JwkKey {
@@ -28,6 +27,7 @@ import { skillsRoutes }    from './routes/skills'
 import { checkoutRoutes }  from './routes/checkout'
 import { accountRoutes }   from './routes/account'
 import { authPlugin }      from './plugins/auth'
+import { rateLimitPlugin } from './plugins/rate-limit'
 
 const server = Fastify({
   logger: {
@@ -123,10 +123,7 @@ async function bootstrap() {
     verify:  { algorithms: ['ES256', 'RS256'] },
   })
 
-  await server.register(rateLimit, {
-    max: 60,
-    timeWindow: '1 minute',
-  })
+  await server.register(rateLimitPlugin)
 
   await server.register(authPlugin)
   await server.register(plansRoutes,     { prefix: '/api/plans' })
