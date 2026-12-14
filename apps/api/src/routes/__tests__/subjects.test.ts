@@ -15,7 +15,7 @@ import multipart from '@fastify/multipart'
 const {
   supabaseMock,
   mockParseSubjectFromText, mockParseSubjectFromPdf, mockSaveSubject, mockCompleteEmentarioEntries,
-  MockPdfProcessingError,
+  MockPdfProcessingError, mockCheckAndIncrementApiCall, mockRunWithApiCallRefund,
 } = vi.hoisted(() => {
   type Result = { data: unknown; error: unknown; count?: number | null }
   const queue: Result[] = []
@@ -53,11 +53,19 @@ const {
     mockSaveSubject:          vi.fn(),
     mockCompleteEmentarioEntries: vi.fn(),
     MockPdfProcessingError,
+    mockCheckAndIncrementApiCall: vi.fn(),
+    mockRunWithApiCallRefund:     vi.fn((_userId: string, run: () => Promise<unknown>) => run()),
   }
 })
 
 vi.mock('../../lib/supabase', () => ({
   supabase: supabaseMock.supabase,
+}))
+
+vi.mock('../../lib/limits', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../lib/limits')>(),
+  checkAndIncrementApiCall: mockCheckAndIncrementApiCall,
+  runWithApiCallRefund:     mockRunWithApiCallRefund,
 }))
 
 vi.mock('../../services/subjectService', () => ({
@@ -95,8 +103,14 @@ const ementarioEntries = [
 ]
 const validSourceText = 'DISCIPLINA\nCálculo I\nEMENTA\nLimites, derivadas e integrais de funções reais.'
 
+const quotaExhausted = {
+  allowed: false,
+  limited: { limited: true, upgrade_url: '/planos', usage: { used: 10, max: 10, percent: 100 } },
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
+  mockCheckAndIncrementApiCall.mockResolvedValue({ allowed: true })
 })
 
 // ── POST /upload ─────────────────────────────────────────────────────────────
@@ -132,6 +146,20 @@ describe('POST /api/subjects/upload', () => {
     expect(res.json()).toEqual({ isEmentario: true, entries: ementarioEntries, selection_limit: 1 })
     expect(mockSaveSubject).not.toHaveBeenCalled()
     expect(mockCompleteEmentarioEntries).not.toHaveBeenCalled()
+  })
+
+  it('retorna 402 sem abrir o PDF quando a cota de IA acabou', async () => {
+    mockCheckAndIncrementApiCall.mockResolvedValueOnce(quotaExhausted)
+
+    const form = new FormData()
+    form.append('file', new Blob([Buffer.from('%PDF-1.4')], { type: 'application/pdf' }), 'ementa.pdf')
+
+    const app = await buildApp()
+    const res = await app.inject({ method: 'POST', url: '/api/subjects/upload', payload: form })
+
+    expect(res.statusCode).toBe(402)
+    expect(res.json()).toEqual(quotaExhausted.limited)
+    expect(mockParseSubjectFromPdf).not.toHaveBeenCalled()
   })
 
   it('retorna 400 quando nenhum arquivo é enviado', async () => {
@@ -259,6 +287,8 @@ describe('POST /api/subjects/ementario/complete', () => {
     expect(res.statusCode).toBe(200)
     expect(res.json()).toEqual({ subjects: [parsedSubject] })
     expect(mockCompleteEmentarioEntries).toHaveBeenCalledWith([validSourceText])
+    expect(mockCheckAndIncrementApiCall).toHaveBeenCalledWith(TEST_USER_ID, 'pro', 1)
+    expect(mockRunWithApiCallRefund).toHaveBeenCalledWith(TEST_USER_ID, expect.any(Function), 1)
   })
 
   it('retorna 402 sem chamar a IA quando a escolha excede o saldo de planos', async () => {

@@ -82,6 +82,15 @@ const NewPlanPage = () => {
 
   const isEmentarioFlow = ementarioEntries.length > 0
 
+  const showLimitOrError = useCallback((err: unknown, fallback: string) => {
+    if (err instanceof ApiLimitError) {
+      setLimitError({ limited: true, upgrade_url: err.upgrade_url, usage: err.usage })
+      setError(null)
+    } else {
+      setError(extractApiError(err, fallback))
+    }
+  }, [])
+
   const onDrop = useCallback(async (files: File[]) => {
     const file = files[0]; if (!file) return
     setIsLoading(true); setError(null); setScannedHint(null); setLimitError(null)
@@ -112,11 +121,11 @@ const NewPlanPage = () => {
         )
         setScannedHint((apiErr.hint as string | undefined) ?? null)
       } else {
-        setError(extractApiError(err, 'Erro ao processar o PDF.'))
+        showLimitOrError(err, 'Erro ao processar o PDF.')
         setScannedHint(null)
       }
     } finally { setIsLoading(false) }
-  }, [])
+  }, [showLimitOrError])
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop, accept: { 'application/pdf': ['.pdf'] }, maxFiles: 1, disabled: isLoading,
@@ -131,15 +140,6 @@ const NewPlanPage = () => {
       else if (next.size < selectionLimit) next.add(index)
       return next
     })
-  }
-
-  const showLimitOrError = (err: unknown, fallback: string) => {
-    if (err instanceof ApiLimitError) {
-      setLimitError({ limited: true, upgrade_url: err.upgrade_url, usage: err.usage })
-      setError(null)
-    } else {
-      setError(extractApiError(err, fallback))
-    }
   }
 
   const handleConfirmSelection = async () => {

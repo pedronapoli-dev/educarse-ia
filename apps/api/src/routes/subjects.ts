@@ -1,7 +1,13 @@
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify'
 import { supabase } from '../lib/supabase'
 import { getUserId } from '../plugins/auth'
-import { checkPlansLimit, countUserPlans, getEmentarioSelectionLimit } from '../lib/limits'
+import {
+  checkAndIncrementApiCall,
+  checkPlansLimit,
+  countUserPlans,
+  getEmentarioSelectionLimit,
+  runWithApiCallRefund,
+} from '../lib/limits'
 import {
   completeEmentarioEntries,
   MAX_OCR_PAGES,
@@ -49,14 +55,15 @@ const PDF_ERROR_RESPONSES: Record<PdfProcessingErrorCode, { status: number; erro
   },
 }
 
-const getUserPlanUsage = async (userId: string): Promise<{ plan: UserPlan; plansCount: number }> => {
+const getUserPlan = async (userId: string): Promise<UserPlan> => {
   const { data } = await supabase.from('users').select('plan').eq('id', userId).single()
-  return { plan: (data?.plan ?? 'free') as UserPlan, plansCount: await countUserPlans(userId) }
+  return (data?.plan ?? 'free') as UserPlan
 }
 
 const sendParseOutcome = async (
   reply: FastifyReply,
   userId: string,
+  plan: UserPlan,
   outcome: SubjectParseOutcome,
   rawText: string,
   sourceType: SubjectSourceType,
@@ -65,11 +72,10 @@ const sendParseOutcome = async (
     const subject = await saveSubject(userId, outcome.subject, rawText, sourceType)
     return reply.status(201).send({ subject })
   }
-  const { plan, plansCount } = await getUserPlanUsage(userId)
   return reply.status(200).send({
     isEmentario: true,
     entries: outcome.entries,
-    selection_limit: getEmentarioSelectionLimit(plan, plansCount),
+    selection_limit: getEmentarioSelectionLimit(plan, await countUserPlans(userId)),
   })
 }
 
@@ -86,9 +92,14 @@ export const subjectsRoutes: FastifyPluginAsync = async (fastify) => {
     if (!data) return reply.status(400).send({ error: 'Nenhum arquivo enviado' })
     if (data.mimetype !== 'application/pdf') return reply.status(400).send({ error: 'Apenas PDF' })
     const buffer = await data.toBuffer()
+
+    const plan = await getUserPlan(userId)
+    const callResult = await checkAndIncrementApiCall(userId, plan)
+    if (!callResult.allowed) return reply.status(402).send(callResult.limited)
+
     try {
-      const outcome = await parseSubjectFromPdf(buffer)
-      return await sendParseOutcome(reply, userId, outcome, '', 'pdf')
+      const outcome = await runWithApiCallRefund(userId, () => parseSubjectFromPdf(buffer))
+      return await sendParseOutcome(reply, userId, plan, outcome, '', 'pdf')
     } catch (err) {
       if (err instanceof PdfProcessingError) return sendPdfProcessingError(request, reply, err)
       throw err
@@ -101,9 +112,14 @@ export const subjectsRoutes: FastifyPluginAsync = async (fastify) => {
   }, async (request, reply) => {
     const userId = getUserId(request)
     const { text } = request.body as { text: string }
+
+    const plan = await getUserPlan(userId)
+    const callResult = await checkAndIncrementApiCall(userId, plan)
+    if (!callResult.allowed) return reply.status(402).send(callResult.limited)
+
     try {
-      const outcome = await parseSubjectFromText(text)
-      return await sendParseOutcome(reply, userId, outcome, text, 'text')
+      const outcome = await runWithApiCallRefund(userId, () => parseSubjectFromText(text))
+      return await sendParseOutcome(reply, userId, plan, outcome, text, 'text')
     } catch (err) {
       if (err instanceof PdfProcessingError) return sendPdfProcessingError(request, reply, err)
       throw err
@@ -135,12 +151,21 @@ export const subjectsRoutes: FastifyPluginAsync = async (fastify) => {
   }, async (request, reply) => {
     const userId = getUserId(request)
     const { entries } = request.body as { entries: Array<{ source_text: string }> }
-    const { plan, plansCount } = await getUserPlanUsage(userId)
+    const plan = await getUserPlan(userId)
+    const plansCount = await countUserPlans(userId)
     // Cada disciplina vira um plano: a última escolhida ainda precisa caber no saldo.
     const limitResult = await checkPlansLimit(userId, plan, plansCount + entries.length - 1)
     if (!limitResult.allowed) return reply.status(402).send(limitResult.limited)
 
-    const subjects = await completeEmentarioEntries(entries.map(entry => entry.source_text))
+    // Uma chamada de IA por disciplina
+    const callResult = await checkAndIncrementApiCall(userId, plan, entries.length)
+    if (!callResult.allowed) return reply.status(402).send(callResult.limited)
+
+    const subjects = await runWithApiCallRefund(
+      userId,
+      () => completeEmentarioEntries(entries.map(entry => entry.source_text)),
+      entries.length,
+    )
     return { subjects }
   })
 

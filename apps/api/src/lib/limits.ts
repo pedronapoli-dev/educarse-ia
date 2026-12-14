@@ -1,5 +1,6 @@
 import { MAX_EMENTARIO_SELECTION, PLAN_LIMITS } from '@educarseia/types'
 import type { UserPlan, LimitedResponse, UsageWarning } from '@educarseia/types'
+import { runWithAiBilling } from './ai-billing'
 import { supabase } from './supabase'
 
 // ── Constantes ────────────────────────────────────────────────────────────────
@@ -63,36 +64,25 @@ export const countUserPlans = async (userId: string): Promise<number> => {
 
 // ── Estorno de API calls ──────────────────────────────────────────────────────
 
-// Devolve a chamada consumida por checkAndIncrementApiCall quando a geração falha.
-export const refundApiCall = async (userId: string): Promise<void> => {
-  const { data: user, error } = await supabase
-    .from('users')
-    .select('api_calls_this_month')
-    .eq('id', userId)
-    .single()
-
-  if (error || !user) {
-    console.error('[limits] refundApiCall: falha ao ler uso:', error?.message ?? 'usuário não encontrado')
-    return
-  }
-
-  const currentCalls = user.api_calls_this_month as number
-  if (currentCalls <= 0) return
-
-  const { error: updateError } = await supabase
-    .from('users')
-    .update({ api_calls_this_month: currentCalls - 1 })
-    .eq('id', userId)
-  if (updateError) console.error('[limits] refundApiCall: falha ao estornar:', updateError.message)
+export const refundApiCall = async (userId: string, amount = 1): Promise<void> => {
+  const { error } = await supabase.rpc('refund_api_calls', { p_user_id: userId, p_amount: amount })
+  if (error) console.error('[limits] refund_api_calls falhou:', error.message)
 }
 
-// Executa uma geração já contabilizada; estorna a chamada se ela falhar e repropaga o erro.
-export const runWithApiCallRefund = async <T>(userId: string, run: () => Promise<T>): Promise<T> => {
+// Executa uma geração já contabilizada e devolve as chamadas que a IA não chegou a
+// responder. Falhas depois da resposta não estornam: o custo já existiu, e um erro
+// que o aluno consegue provocar viraria geração grátis.
+export const runWithApiCallRefund = async <T>(
+  userId: string,
+  run: () => Promise<T>,
+  chargedCalls = 1,
+): Promise<T> => {
+  const billing = { billedResponses: 0 }
   try {
-    return await run()
-  } catch (error: unknown) {
-    await refundApiCall(userId)
-    throw error
+    return await runWithAiBilling(billing, run)
+  } finally {
+    const unusedCalls = chargedCalls - billing.billedResponses
+    if (unusedCalls > 0) await refundApiCall(userId, unusedCalls)
   }
 }
 
@@ -104,77 +94,35 @@ export interface ApiCallResult {
   limited?: LimitedResponse
 }
 
+// Cobra `amount` chamadas de uma vez (tudo ou nada). A decisão acontece dentro do
+// Postgres, com a linha travada: ler e gravar daqui deixaria requisições simultâneas passarem.
 export const checkAndIncrementApiCall = async (
   userId: string,
   plan: UserPlan,
+  amount = 1,
 ): Promise<ApiCallResult> => {
   const { maxApiCallsPerMonth } = PLAN_LIMITS[plan]
 
-  // Planos ilimitados: sempre permitido. Tracking via RPC (incremento atômico,
-  // fire-and-forget — não bloqueia a resposta nem falha a requisição).
-  if (maxApiCallsPerMonth === null) {
-    void supabase.rpc('increment_api_calls', { user_id: userId }).then(({ error }) => {
-      if (error) console.error('[limits] increment_api_calls falhou:', error.message)
-    })
+  const { data, error } = await supabase
+    .rpc('consume_api_calls', { p_user_id: userId, p_amount: amount, p_limit: maxApiCallsPerMonth })
+    .maybeSingle<{ allowed: boolean; used: number }>()
+
+  if (error || !data) {
+    // fail open: não bloqueia por erro de DB
+    console.error('[limits] consume_api_calls falhou:', error?.message ?? 'usuário não encontrado')
     return { allowed: true }
   }
 
-  // Busca estado atual com verificação de reset mensal
-  const { data: user, error } = await supabase
-    .from('users')
-    .select('api_calls_this_month, api_calls_reset_at')
-    .eq('id', userId)
-    .single()
+  if (maxApiCallsPerMonth === null) return { allowed: true }
 
-  if (error || !user) return { allowed: true }  // fail open: não bloqueia por erro de DB
+  const usage = buildUsage(data.used, maxApiCallsPerMonth)
 
-  // Reset mensal se passou a data
-  let currentCalls = user.api_calls_this_month as number
-  const resetAt    = user.api_calls_reset_at ? new Date(user.api_calls_reset_at as string) : null
-
-  if (resetAt && new Date() >= resetAt) {
-    currentCalls = 0
-    const nextReset = new Date()
-    nextReset.setMonth(nextReset.getMonth() + 1)
-    nextReset.setDate(1)
-    nextReset.setHours(0, 0, 0, 0)
-
-    await supabase
-      .from('users')
-      .update({ api_calls_this_month: 0, api_calls_reset_at: nextReset.toISOString() })
-      .eq('id', userId)
+  if (!data.allowed) {
+    return { allowed: false, limited: { limited: true, upgrade_url: '/planos', usage } }
   }
 
-  // Verificar limite
-  if (currentCalls >= maxApiCallsPerMonth) {
-    return {
-      allowed: false,
-      limited: {
-        limited:     true,
-        upgrade_url: '/planos',
-        usage:       buildUsage(currentCalls, maxApiCallsPerMonth),
-      },
-    }
-  }
-
-  // Incrementar
-  await supabase
-    .from('users')
-    .update({ api_calls_this_month: currentCalls + 1 })
-    .eq('id', userId)
-
-  const newCount = currentCalls + 1
-  const percent  = Math.round((newCount / maxApiCallsPerMonth) * 100)
-
-  // Aviso a 80%
-  if (percent >= WARNING_THRESHOLD * 100) {
-    return {
-      allowed: true,
-      warning: {
-        warning: true,
-        usage:   buildUsage(newCount, maxApiCallsPerMonth),
-      },
-    }
+  if (usage.percent >= WARNING_THRESHOLD * 100) {
+    return { allowed: true, warning: { warning: true, usage } }
   }
 
   return { allowed: true }

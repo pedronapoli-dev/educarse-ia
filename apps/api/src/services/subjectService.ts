@@ -223,8 +223,16 @@ const parseSubjectContent = async (rawText: string): Promise<SubjectParseOutcome
 }
 
 /** Completa com IA apenas as disciplinas escolhidas pelo aluno. */
-export const completeEmentarioEntries = async (sourceTexts: string[]): Promise<ParsedSubject[]> =>
-  Promise.all(sourceTexts.map(sourceText => runSemanticCompletion(extractEmentaStructure(sourceText).partial)))
+export const completeEmentarioEntries = async (sourceTexts: string[]): Promise<ParsedSubject[]> => {
+  // Espera todas terminarem mesmo se uma falhar: o estorno precisa saber quantas a IA respondeu.
+  const results = await Promise.allSettled(
+    sourceTexts.map(sourceText => runSemanticCompletion(extractEmentaStructure(sourceText).partial)),
+  )
+  return results.map(result => {
+    if (result.status === 'rejected') throw result.reason
+    return result.value
+  })
+}
 
 // ─── Exports públicos ─────────────────────────────────────────────────────────
 

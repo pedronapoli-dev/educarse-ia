@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk'
+import { recordBilledResponse } from './ai-billing'
 import { supabase } from './supabase'
 
 export const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY! })
@@ -146,6 +147,8 @@ export const generateWithTools = async (
 }
 
 const logUsage = (label: string, usage: Anthropic.Usage): void => {
+  recordBilledResponse()
+
   const cost = (usage.input_tokens * 3 + usage.output_tokens * 15) / 1_000_000
   console.info(`[AI] ${label} — in: ${usage.input_tokens} | out: ${usage.output_tokens} | ~$${cost.toFixed(5)}`)
 

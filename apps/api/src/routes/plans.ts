@@ -30,7 +30,7 @@ export const plansRoutes: FastifyPluginAsync = async (fastify) => {
         subject_id:      { type: 'string' },
         hours_per_day:   { type: 'number', minimum: 0.5, maximum: 12 },
         days_per_week:   { type: 'integer', minimum: 1, maximum: 7 },
-        exam_date:       { type: 'string' },
+        exam_date:       { type: 'string', format: 'date' },
         course:          { type: 'string' },
         enable_sm2:      { type: 'boolean' },
         enable_youtube:  { type: 'boolean' },

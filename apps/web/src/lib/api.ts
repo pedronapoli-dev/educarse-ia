@@ -61,7 +61,11 @@ export const subjectsApi = {
     const form = new FormData()
     form.append('file', file)
     const res = await fetch(`${BASE_URL}/api/subjects/upload`, { method: 'POST', headers: authHeader, body: form })
-    if (!res.ok) { const err = await res.json().catch(() => ({ error: res.statusText })); throw { status: res.status, ...err } }
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: res.statusText }))
+      if (res.status === 402) throw new ApiLimitError(err as LimitedResponse)
+      throw { status: res.status, ...err }
+    }
     return res.json() as Promise<SubjectParseResult>
   },
   fromText: (text: string)  => request<SubjectParseResult>('POST', '/api/subjects/text', { text }),

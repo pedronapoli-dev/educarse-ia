@@ -4,39 +4,39 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const { mockFrom, queryCalls, queueResult } = vi.hoisted(() => {
+const { mockFrom, mockRpc, queryCalls, queueResult } = vi.hoisted(() => {
   type QueryResult = { data?: unknown; error: unknown; count?: number | null }
   const results: QueryResult[] = []
   const queryCalls: { method: string; args: unknown[] }[] = []
   const nextResult = (): QueryResult => results.shift() ?? { data: null, error: null }
 
   const queryChain: Record<string, unknown> = {}
-  for (const method of ['select', 'update', 'eq']) {
+  for (const method of ['select', 'eq']) {
     queryChain[method] = vi.fn((...args: unknown[]) => {
       queryCalls.push({ method, args })
       return queryChain
     })
   }
-  queryChain.single = vi.fn(() => Promise.resolve(nextResult()))
   queryChain.then = (onFulfilled: (result: QueryResult) => unknown, onRejected?: (error: unknown) => unknown) =>
     Promise.resolve(nextResult()).then(onFulfilled, onRejected)
 
   return {
     mockFrom:    vi.fn(() => queryChain),
+    mockRpc:     vi.fn(),
     queryCalls,
     queueResult: (result: QueryResult) => { results.push(result) },
   }
 })
 
-vi.mock('../supabase', () => ({ supabase: { from: mockFrom } }))
+vi.mock('../supabase', () => ({ supabase: { from: mockFrom, rpc: mockRpc } }))
 
+import { recordBilledResponse } from '../ai-billing'
 import { countUserPlans, refundApiCall, runWithApiCallRefund } from '../limits'
-
-const updatesSent = () => queryCalls.filter(call => call.method === 'update').map(call => call.args[0])
 
 beforeEach(() => {
   vi.clearAllMocks()
   queryCalls.length = 0
+  mockRpc.mockResolvedValue({ error: null })
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
 })
 
@@ -63,45 +63,71 @@ describe('countUserPlans', () => {
   })
 })
 
+const refundOf = (amount: number) => ['refund_api_calls', { p_user_id: 'user-1', p_amount: amount }]
+
 describe('refundApiCall', () => {
   it('devolve uma chamada consumida', async () => {
-    queueResult({ data: { api_calls_this_month: 4 }, error: null })
-    queueResult({ error: null })
-
     await refundApiCall('user-1')
 
-    expect(updatesSent()).toEqual([{ api_calls_this_month: 3 }])
+    expect(mockRpc.mock.calls).toEqual([refundOf(1)])
   })
 
-  it('não deixa o contador negativo', async () => {
-    queueResult({ data: { api_calls_this_month: 0 }, error: null })
-
-    await refundApiCall('user-1')
-
-    expect(updatesSent()).toEqual([])
-  })
-
-  it('registra o erro quando não consegue ler o uso', async () => {
-    queueResult({ data: null, error: new Error('db indisponível') })
+  it('registra o erro quando não consegue estornar', async () => {
+    mockRpc.mockResolvedValueOnce({ error: new Error('db indisponível') })
 
     await expect(refundApiCall('user-1')).resolves.toBeUndefined()
     expect(console.error).toHaveBeenCalled()
-    expect(updatesSent()).toEqual([])
   })
 })
 
 describe('runWithApiCallRefund', () => {
-  it('retorna o resultado sem estornar quando a geração dá certo', async () => {
-    await expect(runWithApiCallRefund('user-1', async () => 'plano')).resolves.toBe('plano')
-    expect(mockFrom).not.toHaveBeenCalled()
+  const generationError = new Error('falha')
+
+  it('não estorna quando a IA respondeu', async () => {
+    const run = async () => { recordBilledResponse(); return 'plano' }
+
+    await expect(runWithApiCallRefund('user-1', run)).resolves.toBe('plano')
+    expect(mockRpc).not.toHaveBeenCalled()
   })
 
-  it('estorna a chamada e repropaga o erro quando a geração falha', async () => {
-    queueResult({ data: { api_calls_this_month: 2 }, error: null })
-    queueResult({ error: null })
-    const generationError = new Error('IA indisponível')
+  it('estorna e repropaga o erro quando a IA não respondeu', async () => {
+    const run = async () => { throw generationError }
 
-    await expect(runWithApiCallRefund('user-1', async () => { throw generationError })).rejects.toBe(generationError)
-    expect(updatesSent()).toEqual([{ api_calls_this_month: 1 }])
+    await expect(runWithApiCallRefund('user-1', run)).rejects.toBe(generationError)
+    expect(mockRpc.mock.calls).toEqual([refundOf(1)])
+  })
+
+  it('não estorna quando a falha acontece depois da resposta da IA', async () => {
+    const run = async () => { recordBilledResponse(); throw generationError }
+
+    await expect(runWithApiCallRefund('user-1', run)).rejects.toBe(generationError)
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+
+  it('estorna quando o resultado não precisou de IA', async () => {
+    await expect(runWithApiCallRefund('user-1', async () => 'ementário')).resolves.toBe('ementário')
+    expect(mockRpc.mock.calls).toEqual([refundOf(1)])
+  })
+
+  it('estorna só a parte que a IA não respondeu', async () => {
+    const run = async () => { recordBilledResponse(); throw generationError }
+
+    await expect(runWithApiCallRefund('user-1', run, 3)).rejects.toBe(generationError)
+    expect(mockRpc.mock.calls).toEqual([refundOf(2)])
+  })
+
+  it('não estorna em excesso quando uma chamada usa várias respostas da IA', async () => {
+    const run = async () => { recordBilledResponse(); recordBilledResponse() }
+
+    await runWithApiCallRefund('user-1', run)
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+
+  it('não mistura respostas de gerações simultâneas', async () => {
+    const billedRun = async () => { await Promise.resolve(); recordBilledResponse() }
+    const failedRun = async () => { await Promise.resolve(); throw generationError }
+
+    await Promise.allSettled([runWithApiCallRefund('user-2', billedRun), runWithApiCallRefund('user-1', failedRun)])
+    expect(mockRpc.mock.calls).toEqual([refundOf(1)])
   })
 })
