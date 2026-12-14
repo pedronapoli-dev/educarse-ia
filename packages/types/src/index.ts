@@ -102,6 +102,9 @@ export interface ParsedSubject {
   topic_dependencies?: Record<string, string[]>  // topic → its internal prerequisites
 }
 
+/** Tamanho máximo do texto colado na criação de uma ementa (cerca de 70 páginas, cabe um ementário). */
+export const MAX_SUBJECT_TEXT_CHARS = 200_000
+
 // ─── Ementário (documento com várias disciplinas) ────────────────────────────
 
 /** Teto de disciplinas de um ementário processadas pela IA em um único plano de estudos. */

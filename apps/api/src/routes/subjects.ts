@@ -11,7 +11,7 @@ import {
   saveSubject,
 } from '../services/subjectService'
 import type { PdfProcessingErrorCode, SubjectParseOutcome } from '../services/subjectService'
-import { MAX_EMENTARIO_ENTRY_CHARS, MAX_EMENTARIO_SELECTION } from '@educarseia/types'
+import { MAX_EMENTARIO_ENTRY_CHARS, MAX_EMENTARIO_SELECTION, MAX_SUBJECT_TEXT_CHARS } from '@educarseia/types'
 import type { ParsedSubject, SubjectSourceType, UserPlan } from '@educarseia/types'
 
 const MANUAL_TEXT_HINT = 'Você pode copiar o texto da ementa e usar a opção "Inserir texto".'
@@ -97,7 +97,7 @@ export const subjectsRoutes: FastifyPluginAsync = async (fastify) => {
 
   fastify.post('/text', {
     preHandler: [fastify.authenticate],
-    schema: { body: { type: 'object', required: ['text'], properties: { text: { type: 'string', minLength: 50 } } } },
+    schema: { body: { type: 'object', required: ['text'], properties: { text: { type: 'string', minLength: 50, maxLength: MAX_SUBJECT_TEXT_CHARS } } } },
   }, async (request, reply) => {
     const userId = getUserId(request)
     const { text } = request.body as { text: string }

@@ -71,6 +71,7 @@ vi.mock('../../services/subjectService', () => ({
 
 // ── Imports após mock ─────────────────────────────────────────────────────
 
+import { MAX_SUBJECT_TEXT_CHARS } from '@educarseia/types'
 import { subjectsRoutes } from '../subjects'
 
 const TEST_USER_ID = 'user-1'
@@ -218,6 +219,24 @@ describe('POST /api/subjects/text', () => {
   it('retorna 400 quando o texto tem menos de 50 caracteres', async () => {
     const app = await buildApp()
     const res = await app.inject({ method: 'POST', url: '/api/subjects/text', payload: { text: 'muito curto' } })
+
+    expect(res.statusCode).toBe(400)
+    expect(mockParseSubjectFromText).not.toHaveBeenCalled()
+  })
+
+  it('aceita texto exatamente no tamanho máximo', async () => {
+    mockParseSubjectFromText.mockResolvedValueOnce({ kind: 'single', subject: parsedSubject })
+    mockSaveSubject.mockResolvedValueOnce({ id: 'subject-1', name: 'Cálculo I' })
+
+    const app = await buildApp()
+    const res = await app.inject({ method: 'POST', url: '/api/subjects/text', payload: { text: 'x'.repeat(MAX_SUBJECT_TEXT_CHARS) } })
+
+    expect(res.statusCode).toBe(201)
+  })
+
+  it('retorna 400 sem processar quando o texto passa do tamanho máximo', async () => {
+    const app = await buildApp()
+    const res = await app.inject({ method: 'POST', url: '/api/subjects/text', payload: { text: 'x'.repeat(MAX_SUBJECT_TEXT_CHARS + 1) } })
 
     expect(res.statusCode).toBe(400)
     expect(mockParseSubjectFromText).not.toHaveBeenCalled()
