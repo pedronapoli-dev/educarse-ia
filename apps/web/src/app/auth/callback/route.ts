@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createSupabaseRouteHandlerClient } from '@/lib/supabase-route'
+import { getSafeRedirectPath } from '@/lib/safe-redirect'
 
 export async function GET(request: NextRequest) {
   const { searchParams, origin } = request.nextUrl
   const code = searchParams.get('code')
-  const next = searchParams.get('next')
-  const redirectTo = next && next.startsWith('/') ? next : '/dashboard'
+  const redirectTo = getSafeRedirectPath(searchParams.get('next'), origin, '/dashboard')
 
   if (code) {
     const supabase = await createSupabaseRouteHandlerClient()
