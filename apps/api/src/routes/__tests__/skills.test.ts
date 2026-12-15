@@ -1,8 +1,9 @@
 /**
  * Integration tests for apps/api/src/routes/skills.ts
  *
- * checkin/recalibrate: testa a ordem de verificação (cooldown 429 → limite
- * 402 → execução 200) e os shapes exatos de CooldownResponse / LimitedResponse.
+ * checkin/recalibrate: testa a ordem de verificação (reserva de cooldown 429 →
+ * limite 402, devolvendo a reserva → execução 200) e os shapes exatos de
+ * CooldownResponse / LimitedResponse.
  * diagnose: testa o wiring com checkAndIncrementApiCall (402 + LimitedResponse,
  * 200 com/sem warning de 80%). Mocka supabase, lib/cooldowns, lib/limits e os
  * services de diagnose/checkin/recalibrate.
@@ -15,7 +16,7 @@ import Fastify, { type FastifyRequest, type FastifyReply } from 'fastify'
 
 const {
   mockSingle, mockFrom,
-  mockCheckSkillCooldown, mockRecordSkillUsage,
+  mockClaimSkillUsage, mockReleaseSkillUsage,
   mockCheckAndIncrementApiCall,
   mockRunCheckin, mockRunRecalibration, mockRunDiagnosis,
   mockIsPlanOwnedByUser,
@@ -26,8 +27,8 @@ const {
   const mockFrom   = vi.fn(() => ({ select: mockSelect }))
   return {
     mockSingle, mockEq, mockSelect, mockFrom,
-    mockCheckSkillCooldown:       vi.fn(),
-    mockRecordSkillUsage:         vi.fn(),
+    mockClaimSkillUsage:          vi.fn(),
+    mockReleaseSkillUsage:        vi.fn(),
     mockCheckAndIncrementApiCall: vi.fn(),
     mockRunCheckin:               vi.fn(),
     mockRunRecalibration:         vi.fn(),
@@ -41,8 +42,9 @@ vi.mock('../../lib/supabase', () => ({
 }))
 
 vi.mock('../../lib/cooldowns', () => ({
-  checkSkillCooldown: mockCheckSkillCooldown,
-  recordSkillUsage:   mockRecordSkillUsage,
+  claimSkillUsage:   mockClaimSkillUsage,
+  releaseSkillUsage: mockReleaseSkillUsage,
+  runWithSkillUsage: (_userId: string, _claim: unknown, run: () => Promise<unknown>) => run(),
 }))
 
 vi.mock('../../lib/limits', () => ({
@@ -82,6 +84,8 @@ const buildApp = async () => {
   await app.ready()
   return app
 }
+
+const GRANTED_CLAIM = { allowed: true, usageId: 'usage-1' }
 
 const CHECKIN_BODY = {
   plan_id:                 TEST_PLAN_ID,
@@ -131,7 +135,7 @@ describe('POST /api/skills/checkin', () => {
 
     expect(res.statusCode).toBe(404)
     expect(res.json()).toEqual({ error: 'Plano não encontrado.' })
-    expect(mockCheckSkillCooldown).not.toHaveBeenCalled()
+    expect(mockClaimSkillUsage).not.toHaveBeenCalled()
     expect(mockCheckAndIncrementApiCall).not.toHaveBeenCalled()
     expect(mockRunCheckin).not.toHaveBeenCalled()
   })
@@ -147,7 +151,7 @@ describe('POST /api/skills/checkin', () => {
   })
 
   it('retorna 429 com CooldownResponse quando em cooldown', async () => {
-    mockCheckSkillCooldown.mockResolvedValueOnce({
+    mockClaimSkillUsage.mockResolvedValueOnce({
       allowed: false,
       cooldown: { cooldown: true, retry_at: '2026-06-11T00:00:00.000Z', message: 'Você já fez check-in recentemente. Tente novamente mais tarde.' },
     })
@@ -162,11 +166,11 @@ describe('POST /api/skills/checkin', () => {
       message: 'Você já fez check-in recentemente. Tente novamente mais tarde.',
     })
     expect(mockRunCheckin).not.toHaveBeenCalled()
-    expect(mockRecordSkillUsage).not.toHaveBeenCalled()
+    expect(mockReleaseSkillUsage).not.toHaveBeenCalled()
   })
 
   it('retorna 402 com LimitedResponse quando cooldown ok mas limite de calls atingido', async () => {
-    mockCheckSkillCooldown.mockResolvedValueOnce({ allowed: true })
+    mockClaimSkillUsage.mockResolvedValueOnce(GRANTED_CLAIM)
     mockCheckAndIncrementApiCall.mockResolvedValueOnce({
       allowed: false,
       limited: { limited: true, upgrade_url: '/planos', usage: { used: 10, max: 10, percent: 100 } },
@@ -182,10 +186,11 @@ describe('POST /api/skills/checkin', () => {
       usage: { used: 10, max: 10, percent: 100 },
     })
     expect(mockRunCheckin).not.toHaveBeenCalled()
+    expect(mockReleaseSkillUsage).toHaveBeenCalledWith(TEST_USER_ID, GRANTED_CLAIM)
   })
 
-  it('retorna 200 e registra o uso quando permitido', async () => {
-    mockCheckSkillCooldown.mockResolvedValueOnce({ allowed: true })
+  it('retorna 200 e mantém a reserva de uso quando permitido', async () => {
+    mockClaimSkillUsage.mockResolvedValueOnce(GRANTED_CLAIM)
     mockCheckAndIncrementApiCall.mockResolvedValueOnce({ allowed: true })
     mockRunCheckin.mockResolvedValueOnce({ trend: 'on-track' })
 
@@ -197,7 +202,8 @@ describe('POST /api/skills/checkin', () => {
     expect(mockRunCheckin).toHaveBeenCalledWith(
       expect.any(Object), { userId: TEST_USER_ID, planId: TEST_PLAN_ID },
     )
-    expect(mockRecordSkillUsage).toHaveBeenCalledWith(TEST_USER_ID, TEST_PLAN_ID, 'checkin')
+    expect(mockClaimSkillUsage).toHaveBeenCalledWith(TEST_USER_ID, TEST_PLAN_ID, 'checkin')
+    expect(mockReleaseSkillUsage).not.toHaveBeenCalled()
   })
 })
 
@@ -210,13 +216,13 @@ describe('POST /api/skills/recalibrate', () => {
 
     expect(res.statusCode).toBe(404)
     expect(res.json()).toEqual({ error: 'Plano não encontrado.' })
-    expect(mockCheckSkillCooldown).not.toHaveBeenCalled()
+    expect(mockClaimSkillUsage).not.toHaveBeenCalled()
     expect(mockCheckAndIncrementApiCall).not.toHaveBeenCalled()
     expect(mockRunRecalibration).not.toHaveBeenCalled()
   })
 
   it('retorna 429 com CooldownResponse quando em cooldown', async () => {
-    mockCheckSkillCooldown.mockResolvedValueOnce({
+    mockClaimSkillUsage.mockResolvedValueOnce({
       allowed: false,
       cooldown: { cooldown: true, retry_at: '2026-06-17T00:00:00.000Z', message: 'Você já recalibrou o plano recentemente. Tente novamente na próxima semana.' },
     })
@@ -231,11 +237,11 @@ describe('POST /api/skills/recalibrate', () => {
       message: 'Você já recalibrou o plano recentemente. Tente novamente na próxima semana.',
     })
     expect(mockRunRecalibration).not.toHaveBeenCalled()
-    expect(mockRecordSkillUsage).not.toHaveBeenCalled()
+    expect(mockReleaseSkillUsage).not.toHaveBeenCalled()
   })
 
   it('retorna 402 com LimitedResponse quando cooldown ok mas limite de calls atingido', async () => {
-    mockCheckSkillCooldown.mockResolvedValueOnce({ allowed: true })
+    mockClaimSkillUsage.mockResolvedValueOnce(GRANTED_CLAIM)
     mockCheckAndIncrementApiCall.mockResolvedValueOnce({
       allowed: false,
       limited: { limited: true, upgrade_url: '/planos', usage: { used: 10, max: 10, percent: 100 } },
@@ -251,10 +257,11 @@ describe('POST /api/skills/recalibrate', () => {
       usage: { used: 10, max: 10, percent: 100 },
     })
     expect(mockRunRecalibration).not.toHaveBeenCalled()
+    expect(mockReleaseSkillUsage).toHaveBeenCalledWith(TEST_USER_ID, GRANTED_CLAIM)
   })
 
-  it('retorna 200 e registra o uso quando permitido', async () => {
-    mockCheckSkillCooldown.mockResolvedValueOnce({ allowed: true })
+  it('retorna 200 e mantém a reserva de uso quando permitido', async () => {
+    mockClaimSkillUsage.mockResolvedValueOnce(GRANTED_CLAIM)
     mockCheckAndIncrementApiCall.mockResolvedValueOnce({ allowed: true })
     mockRunRecalibration.mockResolvedValueOnce({ newScaffolding: 'alto' })
 
@@ -263,7 +270,8 @@ describe('POST /api/skills/recalibrate', () => {
 
     expect(res.statusCode).toBe(200)
     expect(res.json()).toEqual({ recalibration: { newScaffolding: 'alto' } })
-    expect(mockRecordSkillUsage).toHaveBeenCalledWith(TEST_USER_ID, TEST_PLAN_ID, 'recalibrate')
+    expect(mockClaimSkillUsage).toHaveBeenCalledWith(TEST_USER_ID, TEST_PLAN_ID, 'recalibrate')
+    expect(mockReleaseSkillUsage).not.toHaveBeenCalled()
   })
 })
 

@@ -6,7 +6,7 @@ import { runRecalibration } from '../services/recalibrateService'
 import { supabase }         from '../lib/supabase'
 import { getUserId }        from '../plugins/auth'
 import { checkAndIncrementApiCall, runWithApiCallRefund } from '../lib/limits'
-import { checkSkillCooldown, recordSkillUsage } from '../lib/cooldowns'
+import { claimSkillUsage, releaseSkillUsage, runWithSkillUsage } from '../lib/cooldowns'
 import { isPlanOwnedByUser } from '../lib/plan-ownership'
 
 const MAX_TOPICS_FOR_PLAN = 30   // caps output tokens in generate-plan
@@ -114,14 +114,17 @@ export const skillsRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(404).send({ error: 'Plano não encontrado.' })
     }
 
-    const cooldownResult = await checkSkillCooldown(userId, planId, 'checkin')
-    if (!cooldownResult.allowed) return reply.status(429).send(cooldownResult.cooldown)
+    const usageClaim = await claimSkillUsage(userId, planId, 'checkin')
+    if (!usageClaim.allowed) return reply.status(429).send(usageClaim.cooldown)
 
     const { data: user } = await supabase.from('users').select('plan').eq('id', userId).single()
     const callResult = await checkAndIncrementApiCall(userId, (user?.plan ?? 'free') as UserPlan)
-    if (!callResult.allowed) return reply.status(402).send(callResult.limited)
+    if (!callResult.allowed) {
+      await releaseSkillUsage(userId, usageClaim)
+      return reply.status(402).send(callResult.limited)
+    }
 
-    const result = await runWithApiCallRefund(userId, () => runCheckin({
+    const result = await runWithSkillUsage(userId, usageClaim, () => runWithApiCallRefund(userId, () => runCheckin({
       week:                   request.body.week,
       topicsCovered:          request.body.topics_covered,
       masteryCriteriaResults: request.body.mastery_criteria_results,
@@ -130,9 +133,7 @@ export const skillsRoutes: FastifyPluginAsync = async (fastify) => {
       hoursStudiedThisWeek:   request.body.hours_studied_this_week,
       hoursPlannedThisWeek:   request.body.hours_planned_this_week,
       applicationContext:     request.body.application_context,
-    }, planId ? { userId, planId } : undefined))
-
-    await recordSkillUsage(userId, planId, 'checkin')
+    }, planId ? { userId, planId } : undefined)))
 
     return reply.status(200).send({ checkin: result, ...(callResult.warning ?? {}) })
   })
@@ -179,14 +180,17 @@ export const skillsRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(404).send({ error: 'Plano não encontrado.' })
     }
 
-    const cooldownResult = await checkSkillCooldown(userId, planId, 'recalibrate')
-    if (!cooldownResult.allowed) return reply.status(429).send(cooldownResult.cooldown)
+    const usageClaim = await claimSkillUsage(userId, planId, 'recalibrate')
+    if (!usageClaim.allowed) return reply.status(429).send(usageClaim.cooldown)
 
     const { data: user } = await supabase.from('users').select('plan').eq('id', userId).single()
     const callResult = await checkAndIncrementApiCall(userId, (user?.plan ?? 'free') as UserPlan)
-    if (!callResult.allowed) return reply.status(402).send(callResult.limited)
+    if (!callResult.allowed) {
+      await releaseSkillUsage(userId, usageClaim)
+      return reply.status(402).send(callResult.limited)
+    }
 
-    const result = await runWithApiCallRefund(userId, () => runRecalibration({
+    const result = await runWithSkillUsage(userId, usageClaim, () => runWithApiCallRefund(userId, () => runRecalibration({
       blockedTopic:       request.body.blocked_topic,
       blockType:          request.body.block_type,
       weeksCurrent:       request.body.weeks_current,
@@ -195,9 +199,7 @@ export const skillsRoutes: FastifyPluginAsync = async (fastify) => {
       topicsDone:         request.body.topics_done,
       applicationContext: request.body.application_context,
       currentScaffolding: request.body.current_scaffolding,
-    }, planId ? { userId, planId } : undefined))
-
-    await recordSkillUsage(userId, planId, 'recalibrate')
+    }, planId ? { userId, planId } : undefined)))
 
     return reply.status(200).send({ recalibration: result, ...(callResult.warning ?? {}) })
   })

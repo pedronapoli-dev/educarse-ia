@@ -1,10 +1,11 @@
 /**
  * Unit tests for apps/api/src/services/planService.ts
  *
- * generateAndSavePlan: mocks supabase (subjects lookup + plans insert + rpc),
+ * generateAndSavePlan: mocks supabase (subjects lookup + create_plan_within_limit rpc),
  * generate(), calculateReviewSchedule, and searchYoutubeEducation. Tests cover
  * subject-not-found, successful plan creation, SM-2 and YouTube enrichments,
- * JSON parse failure, schedule normalization (1-based indices), and DB error.
+ * JSON parse failure, schedule normalization (1-based indices), DB error and
+ * the plan limit reached at write time.
  * completeSession: mocks study_sessions insert and plans select/update. Tests
  * cover session marking, progress calculation, and status transition to completed.
  */
@@ -15,7 +16,7 @@ import { baseSubject, basePlan } from '../../__tests__/helpers'
 // ── Mocks ─────────────────────────────────────────────────────────────────────
 
 const {
-  mockGenerate, mockFrom, mockRpc, mockChain,
+  mockGenerate, mockFrom, mockRpc, mockCreatePlan, mockChain,
   mockCalculateReviewSchedule, mockSearchYoutube,
 } = vi.hoisted(() => {
   const mockGenerate = vi.fn()
@@ -27,11 +28,13 @@ const {
   chain.maybeSingle = vi.fn()
   chain.then = vi.fn()
   const mockFrom = vi.fn(() => chain)
-  const mockRpc  = vi.fn().mockResolvedValue({ error: null })
+  const mockCreatePlan = vi.fn()
+  const mockRpc  = vi.fn(() => ({ maybeSingle: mockCreatePlan }))
   return {
     mockGenerate,
     mockFrom,
     mockRpc,
+    mockCreatePlan,
     mockChain: chain,
     mockCalculateReviewSchedule: vi.fn(),
     mockSearchYoutube:           vi.fn(),
@@ -57,12 +60,14 @@ vi.mock('../../lib/mcp/resourceTools', () => ({
 // ── Imports após mock ─────────────────────────────────────────────────────────
 
 import { generateAndSavePlan, completeSession } from '../planService'
+import { PlanLimitReachedError } from '../../lib/limits'
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
 
 const basePlanInput = {
   userId:      'u1',
   subjectId:   'sub-1',
+  maxPlans:    2,
   hoursPerDay: 2,
   daysPerWeek: 5,
 }
@@ -85,7 +90,6 @@ const scheduleWithCompletedDay = [
 
 beforeEach(() => {
   vi.clearAllMocks()
-  mockRpc.mockResolvedValue({ error: null })
   mockCalculateReviewSchedule.mockReturnValue([])
   mockSearchYoutube.mockResolvedValue([])
 })
@@ -102,33 +106,33 @@ describe('generateAndSavePlan', () => {
   })
 
   it('gera e salva o plano com sucesso retornando o registro inserido', async () => {
-    // given: first single() = subject lookup, second = plan insert
-    mockChain.single = vi.fn()
-      .mockResolvedValueOnce({ data: baseSubject, error: null })
-      .mockResolvedValueOnce({ data: basePlan, error: null })
+    // given: single() = subject lookup, rpc = plan insert
+    mockChain.single = vi.fn().mockResolvedValueOnce({ data: baseSubject, error: null })
+    mockCreatePlan.mockResolvedValueOnce({ data: basePlan, error: null })
     mockGenerate.mockResolvedValueOnce(JSON.stringify(generatedPlan))
     // when
     const result = await generateAndSavePlan(basePlanInput)
     // then
     expect(mockFrom).toHaveBeenCalledWith('subjects')
-    expect(mockFrom).toHaveBeenCalledWith('plans')
     expect(mockGenerate).toHaveBeenCalledTimes(1)
-    expect(mockRpc).not.toHaveBeenCalled()
+    expect(mockRpc).toHaveBeenCalledWith('create_plan_within_limit', expect.objectContaining({
+      p_user_id: 'u1', p_limit: 2, p_subject_id: 'sub-1', p_title: 'Plano de Cálculo I',
+    }))
     expect(result).toEqual(basePlan)
   })
 
   it('normaliza indices week e day para base-1 independentemente do que a IA retornar', async () => {
     // given: schedule with week=5 and day=10 (should become week=1, day=1)
-    mockChain.single = vi.fn()
-      .mockResolvedValueOnce({ data: baseSubject, error: null })
-      .mockResolvedValueOnce({ data: basePlan, error: null })
+    mockChain.single = vi.fn().mockResolvedValueOnce({ data: baseSubject, error: null })
+    mockCreatePlan.mockResolvedValueOnce({ data: basePlan, error: null })
     mockGenerate.mockResolvedValueOnce(JSON.stringify(generatedPlan))
     // when
     await generateAndSavePlan(basePlanInput)
     // then: indices normalized (week=5 → week=1, day=10 → day=1)
-    expect(mockChain.insert).toHaveBeenCalledWith(
+    expect(mockRpc).toHaveBeenCalledWith(
+      'create_plan_within_limit',
       expect.objectContaining({
-        schedule: expect.arrayContaining([
+        p_schedule: expect.arrayContaining([
           expect.objectContaining({ week: 1, days: expect.arrayContaining([expect.objectContaining({ day: 1 })]) })
         ])
       })
@@ -141,9 +145,8 @@ describe('generateAndSavePlan', () => {
     mockCalculateReviewSchedule.mockReturnValue([
       { topic: 'Limites', study_date: '2026-01-01', review_dates: ['+1d', '+3d'], ease_factor: 2.5 },
     ])
-    mockChain.single = vi.fn()
-      .mockResolvedValueOnce({ data: baseSubject, error: null })
-      .mockResolvedValueOnce({ data: basePlan, error: null })
+    mockChain.single = vi.fn().mockResolvedValueOnce({ data: baseSubject, error: null })
+    mockCreatePlan.mockResolvedValueOnce({ data: basePlan, error: null })
     mockGenerate.mockResolvedValueOnce(JSON.stringify(generatedPlan))
     // when
     await generateAndSavePlan({ ...basePlanInput, enableSm2: true })
@@ -159,9 +162,8 @@ describe('generateAndSavePlan', () => {
     mockSearchYoutube.mockResolvedValueOnce([
       { title: 'Cálculo para Engenharia', url: 'https://yt.be/abc', channel: 'Canal Exatas' },
     ])
-    mockChain.single = vi.fn()
-      .mockResolvedValueOnce({ data: baseSubject, error: null })
-      .mockResolvedValueOnce({ data: basePlan, error: null })
+    mockChain.single = vi.fn().mockResolvedValueOnce({ data: baseSubject, error: null })
+    mockCreatePlan.mockResolvedValueOnce({ data: basePlan, error: null })
     mockGenerate.mockResolvedValueOnce(JSON.stringify(generatedPlan))
     // when
     await generateAndSavePlan({ ...basePlanInput, enableYoutube: true })
@@ -183,12 +185,20 @@ describe('generateAndSavePlan', () => {
   it('lança erro quando o insert do plano no banco falha', async () => {
     // given
     const dbError = { message: 'DB constraint violation' }
-    mockChain.single = vi.fn()
-      .mockResolvedValueOnce({ data: baseSubject, error: null })
-      .mockResolvedValueOnce({ data: null, error: dbError })
+    mockChain.single = vi.fn().mockResolvedValueOnce({ data: baseSubject, error: null })
+    mockCreatePlan.mockResolvedValueOnce({ data: null, error: dbError })
     mockGenerate.mockResolvedValueOnce(JSON.stringify(generatedPlan))
     // when / then
     await expect(generateAndSavePlan(basePlanInput)).rejects.toMatchObject(dbError)
+  })
+
+  it('lança PlanLimitReachedError quando o banco recusa por falta de vaga', async () => {
+    // given: outra requisição ocupou a última vaga depois da verificação inicial
+    mockChain.single = vi.fn().mockResolvedValueOnce({ data: baseSubject, error: null })
+    mockCreatePlan.mockResolvedValueOnce({ data: null, error: null })
+    mockGenerate.mockResolvedValueOnce(JSON.stringify(generatedPlan))
+    // when / then
+    await expect(generateAndSavePlan(basePlanInput)).rejects.toBeInstanceOf(PlanLimitReachedError)
   })
 })
 

@@ -31,16 +31,24 @@ export const checkPlansLimit = async (
   if (maxPlans === null) return { allowed: true }
 
   if (plansCount >= maxPlans) {
-    return {
-      allowed: false,
-      limited: {
-        limited:     true,
-        upgrade_url: '/planos',
-        usage:       buildUsage(plansCount, maxPlans),
-      },
-    }
+    return { allowed: false, limited: buildPlansLimited(plansCount, maxPlans) }
   }
   return { allowed: true }
+}
+
+export const buildPlansLimited = (plansCount: number, maxPlans: number): LimitedResponse => ({
+  limited:     true,
+  upgrade_url: '/planos',
+  usage:       buildUsage(plansCount, maxPlans),
+})
+
+// O limite foi atingido entre a verificação inicial e a gravação do plano
+// (outra requisição do mesmo aluno criou o plano que faltava).
+export class PlanLimitReachedError extends Error {
+  constructor(readonly maxPlans: number) {
+    super('Limite de planos atingido.')
+    this.name = 'PlanLimitReachedError'
+  }
 }
 
 /** Quantas disciplinas de um ementário o aluno pode escolher, dado o saldo de planos. */

@@ -18,7 +18,8 @@
 - **Phase 1 vs Phase 2:** checkin/recalibrate support manual data (no plan_id) AND MCP-backed (with plan_id).
 - **Schedule is denormalized JSONB:** Full plan schedule in plans.schedule. Completions tracked in BOTH study_sessions table AND JSONB.
 - **Limit enforcement:** Always use `checkPlansLimit()` / `checkAndIncrementApiCall()` from `lib/limits.ts`. Return 402 with `LimitedResponse` shape. Never hard-block without upgrade URL.
-- **Cooldown enforcement:** Always use `checkSkillCooldown()` / `recordSkillUsage()` from `lib/cooldowns.ts` for checkin/recalibrate. Return 429 with `CooldownResponse` shape. Check cooldown BEFORE `checkAndIncrementApiCall`, record usage AFTER a successful skill run.
+- **Cooldown enforcement:** Always use `claimSkillUsage()` / `releaseSkillUsage()` / `runWithSkillUsage()` from `lib/cooldowns.ts` for checkin/recalibrate. Return 429 with `CooldownResponse` shape. Claim BEFORE `checkAndIncrementApiCall` (the claim checks and records atomically in Postgres); release it if the quota check fails, and run the skill inside `runWithSkillUsage` so a failed run gives the claim back.
+- **Plan limit is re-checked on write:** `generateAndSavePlan` inserts through the `create_plan_within_limit` RPC and throws `PlanLimitReachedError` when a concurrent request took the last slot; the route turns it into the same 402 `LimitedResponse`.
 - **Graceful degradation:** 402 → `ApiLimitError` on frontend → `limitError` in `useAsyncAction` → `LimitReachedBlock` component. 429 cooldown → `ApiCooldownError` → `cooldownError` → `CooldownNotice` component. Generic errors stay in `error` state. Never mix these.
 - **NUNCA UTILIZE GAMBIARRAS TÉCNICAS** — Always find root cause, apply structurally correct solution.
 
