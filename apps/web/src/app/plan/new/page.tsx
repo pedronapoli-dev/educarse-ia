@@ -7,7 +7,7 @@ import { Upload, FileText, Loader2, ChevronRight, AlertCircle, Check, Sparkles }
 import { ApiLimitError, subjectsApi, plansApi } from '@/lib/api'
 import { EmentarioSubjectPicker } from '@/components/EmentarioSubjectPicker'
 import { LimitReachedBlock } from '@/components/LimitReachedBlock'
-import type { Subject, ParsedSubject, EmentarioEntry, LimitedResponse, NewPlanStep, LearningFormat, StudentProfile } from '@/types'
+import type { Subject, EmentarioEntry, LimitedResponse, NewPlanStep, LearningFormat, StudentProfile } from '@/types'
 
 const extractApiError = (err: unknown, fallback: string): string => {
   if (err && typeof err === 'object' && 'error' in err) return String((err as { error: string }).error)
@@ -69,7 +69,7 @@ const NewPlanPage = () => {
   // Ementário state
   const [ementarioEntries, setEmentarioEntries]     = useState<EmentarioEntry[]>([])
   const [selectionLimit, setSelectionLimit]          = useState(0)
-  const [ementarioSubjects, setEmentarioSubjects]   = useState<ParsedSubject[]>([])
+  const [ementarioSubjects, setEmentarioSubjects]   = useState<Subject[]>([])
   const [limitError, setLimitError]                  = useState<LimitedResponse | null>(null)
   const [selectedIndexes, setSelectedIndexes]        = useState<Set<number>>(new Set())
   const [batchProgress, setBatchProgress]            = useState<{ current: number; total: number; name: string } | null>(null)
@@ -147,7 +147,7 @@ const NewPlanPage = () => {
     const selectedEntries = ementarioEntries.filter(entry => selectedIndexes.has(entry.index))
     setIsLoading(true); setError(null); setLimitError(null)
     try {
-      const { subjects } = await subjectsApi.completeEmentario(selectedEntries)
+      const { subjects } = await subjectsApi.completeEmentario(selectedEntries, 'pdf')
       setEmentarioSubjects(subjects)
       setStep('profile')
     } catch (err: unknown) {
@@ -182,8 +182,6 @@ const NewPlanPage = () => {
 
     setStep('generating-batch'); setError(null); setLimitError(null)
     try {
-      const { subjects: savedSubjects } = await subjectsApi.batch(ementarioSubjects)
-
       const studentProfile: StudentProfile = {
         prior_knowledge_level: priorKnowledge,
         learning_formats: learningFormats,
@@ -192,9 +190,9 @@ const NewPlanPage = () => {
         weekly_hours_available: hoursPerDay * daysPerWeek,
       }
 
-      for (let idx = 0; idx < savedSubjects.length; idx++) {
-        const savedSubject = savedSubjects[idx]
-        setBatchProgress({ current: idx + 1, total: savedSubjects.length, name: savedSubject.name })
+      for (let idx = 0; idx < ementarioSubjects.length; idx++) {
+        const savedSubject = ementarioSubjects[idx]
+        setBatchProgress({ current: idx + 1, total: ementarioSubjects.length, name: savedSubject.name })
         await plansApi.generate({
           subject_id: savedSubject.id, hours_per_day: hoursPerDay,
           days_per_week: daysPerWeek, exam_date: examDate || undefined,

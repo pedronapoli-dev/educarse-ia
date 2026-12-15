@@ -140,10 +140,10 @@ describe('cota mensal de IA', () => {
 
       const response = await app.inject({
         method: 'POST', url: '/api/subjects/ementario/complete',
-        payload: { entries: [{ source_text: SUBJECT_TEXT }, { source_text: SUBJECT_TEXT }] },
+        payload: { source_type: 'text', entries: [{ source_text: SUBJECT_TEXT }, { source_text: SUBJECT_TEXT }] },
       })
 
-      expect(response.statusCode).toBe(200)
+      expect(response.statusCode).toBe(201)
       expect(await readCalls()).toBe(2)
     })
 
@@ -152,7 +152,7 @@ describe('cota mensal de IA', () => {
 
       const response = await app.inject({
         method: 'POST', url: '/api/subjects/ementario/complete',
-        payload: { entries: [{ source_text: SUBJECT_TEXT }, { source_text: SUBJECT_TEXT }] },
+        payload: { source_type: 'text', entries: [{ source_text: SUBJECT_TEXT }, { source_text: SUBJECT_TEXT }] },
       })
 
       expect(response.statusCode).toBe(402)
@@ -167,7 +167,7 @@ describe('cota mensal de IA', () => {
 
       const response = await app.inject({
         method: 'POST', url: '/api/subjects/ementario/complete',
-        payload: { entries: [{ source_text: SUBJECT_TEXT }, { source_text: SUBJECT_TEXT }] },
+        payload: { source_type: 'text', entries: [{ source_text: SUBJECT_TEXT }, { source_text: SUBJECT_TEXT }] },
       })
 
       expect(response.statusCode).toBe(500)

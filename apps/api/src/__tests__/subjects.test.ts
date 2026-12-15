@@ -27,6 +27,8 @@ vi.mock('../services/subjectService', async (importOriginal) => {
     ...mod,
     parseSubjectFromPdf: vi.fn().mockResolvedValue(singleSubjectOutcome),
     parseSubjectFromText: vi.fn().mockResolvedValue(singleSubjectOutcome),
+    completeEmentarioEntries: vi.fn(async (sourceTexts: string[]) =>
+      sourceTexts.map((_sourceText, index) => ({ ...singleSubjectOutcome.subject, name: `Disciplina ${index + 1}` }))),
   }
 })
 
@@ -96,37 +98,34 @@ describe('subjects', () => {
     })
   })
 
-  describe('POST /api/subjects/batch', () => {
-    it('salva múltiplas ementas e retorna 201 com lista', async () => {
-      const subjects = [
-        {
-          name: 'Física I', code: 'FIS101', course: 'Engenharia', university: 'USP',
-          credits: 4, workload_hours: 60, description: 'Mecânica clássica.',
-          topics: ['Cinemática', 'Dinâmica'], bibliography: [], prerequisites: [],
-        },
-        {
-          name: 'Química Geral', code: 'QUI101', course: 'Engenharia', university: 'USP',
-          credits: 4, workload_hours: 60, description: 'Fundamentos de química.',
-          topics: ['Átomos', 'Ligações'], bibliography: [], prerequisites: [],
-        },
-      ]
+  describe('POST /api/subjects/ementario/complete', () => {
+    const sourceText = (name: string) =>
+      `DISCIPLINA\n${name}\nEMENTA\nLimites, derivadas e integrais de funções reais de uma variável.`
 
+    it('salva as disciplinas analisadas, cada uma com seu trecho, e retorna 201', async () => {
       const res = await supertest(app.server)
-        .post('/api/subjects/batch')
-        .send({ subjects })
+        .post('/api/subjects/ementario/complete')
+        .send({ source_type: 'pdf', entries: [{ source_text: sourceText('Física I') }, { source_text: sourceText('Química Geral') }] })
 
       expect(res.status).toBe(201)
       expect(res.body.subjects).toHaveLength(2)
-      expect(res.body.subjects[0]).toMatchObject({ name: 'Física I', user_id: userId })
-      expect(res.body.subjects[1]).toMatchObject({ name: 'Química Geral', user_id: userId })
+      expect(res.body.subjects[0]).toMatchObject({
+        name: 'Disciplina 1', user_id: userId, raw_text: sourceText('Física I'), source_type: 'pdf',
+      })
+      expect(res.body.subjects[1]).toMatchObject({
+        name: 'Disciplina 2', user_id: userId, raw_text: sourceText('Química Geral'), source_type: 'pdf',
+      })
+      expect(res.body.subjects[0].id).toEqual(expect.any(String))
     })
+  })
 
-    it('rejeita array vazio → 400', async () => {
+  describe('POST /api/subjects/batch', () => {
+    it('não existe mais → 404', async () => {
       const res = await supertest(app.server)
         .post('/api/subjects/batch')
-        .send({ subjects: [] })
+        .send({ subjects: [{ name: 'Física I', topics: ['Cinemática'] }] })
 
-      expect(res.status).toBe(400)
+      expect(res.status).toBe(404)
     })
   })
 

@@ -16,10 +16,11 @@ import {
   parseSubjectFromPdf,
   PdfProcessingError,
   saveSubject,
+  saveSubjects,
 } from '../services/subjectService'
 import type { PdfProcessingErrorCode, SubjectParseOutcome } from '../services/subjectService'
 import { MAX_EMENTARIO_ENTRY_CHARS, MAX_EMENTARIO_SELECTION, MAX_SUBJECT_TEXT_CHARS } from '@educarseia/types'
-import type { ParsedSubject, SubjectSourceType, UserPlan } from '@educarseia/types'
+import type { SubjectSourceType, UserPlan } from '@educarseia/types'
 
 const MANUAL_TEXT_HINT = 'Você pode copiar o texto da ementa e usar a opção "Inserir texto".'
 
@@ -127,8 +128,9 @@ export const subjectsRoutes: FastifyPluginAsync = async (fastify) => {
     schema: {
       body: {
         type: 'object',
-        required: ['entries'],
+        required: ['source_type', 'entries'],
         properties: {
+          source_type: { type: 'string', enum: ['pdf', 'text'] },
           entries: {
             type: 'array',
             minItems: 1,
@@ -146,7 +148,8 @@ export const subjectsRoutes: FastifyPluginAsync = async (fastify) => {
     },
   }, async (request, reply) => {
     const userId = getUserId(request)
-    const { entries } = request.body as { entries: Array<{ source_text: string }> }
+    const { source_type: sourceType, entries } = request.body as { source_type: SubjectSourceType; entries: Array<{ source_text: string }> }
+    const sourceTexts = entries.map(entry => entry.source_text)
     const plan = await getUserPlan(userId)
     const plansCount = await countUserPlans(userId)
     // Cada disciplina vira um plano: a última escolhida ainda precisa caber no saldo.
@@ -157,30 +160,18 @@ export const subjectsRoutes: FastifyPluginAsync = async (fastify) => {
     const callResult = await checkAndIncrementApiCall(userId, plan, entries.length)
     if (!callResult.allowed) return reply.status(402).send(callResult.limited)
 
-    const subjects = await runWithApiCallRefund(
+    const parsedSubjects = await runWithApiCallRefund(
       userId,
-      () => completeEmentarioEntries(entries.map(entry => entry.source_text)),
+      () => completeEmentarioEntries(sourceTexts),
       entries.length,
     )
-    return { subjects }
-  })
-
-  fastify.post('/batch', {
-    preHandler: [fastify.authenticate],
-    schema: {
-      body: {
-        type: 'object',
-        required: ['subjects'],
-        properties: {
-          subjects: { type: 'array', minItems: 1, maxItems: MAX_EMENTARIO_SELECTION, items: { type: 'object' } },
-        },
-      },
-    },
-  }, async (request, reply) => {
-    const userId = getUserId(request)
-    const { subjects: parsedSubjects } = request.body as { subjects: ParsedSubject[] }
-    const saved = await Promise.all(parsedSubjects.map(p => saveSubject(userId, p, '', 'pdf')))
-    return reply.status(201).send({ subjects: saved })
+    // Salva aqui o que a IA analisou: o cliente nunca devolve ementas para gravar.
+    const subjects = await saveSubjects(
+      userId,
+      parsedSubjects.map((parsed, index) => ({ parsed, rawText: sourceTexts[index] })),
+      sourceType,
+    )
+    return reply.status(201).send({ subjects })
   })
 
   fastify.get('/', { preHandler: [fastify.authenticate] }, async (request) => {
