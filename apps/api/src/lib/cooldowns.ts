@@ -13,55 +13,71 @@ const COOLDOWN_MESSAGES: Record<SkillType, string> = {
   recalibrate: 'Você já recalibrou o plano recentemente. Tente novamente na próxima semana.',
 }
 
-export interface CooldownResult {
+export interface SkillUsageClaim {
   allowed:   boolean
   cooldown?: CooldownResponse
+  /** Reserva gravada no log. Ausente quando a verificação falhou aberta. */
+  usageId?:  string
 }
 
-// Verifica cooldown por (user_id, skill_type, plan_id). Quando plan_id é
-// ausente (Phase 1, dados manuais), o cooldown é aplicado por usuário.
-export const checkSkillCooldown = async (
+// Reserva o uso por (user_id, skill_type, plan_id); sem plan_id (Phase 1, dados
+// manuais) o cooldown vale por usuário. A decisão e a gravação acontecem juntas no
+// Postgres: verificar daqui e gravar depois da IA deixaria requisições simultâneas passarem.
+export const claimSkillUsage = async (
   userId: string,
   planId: string | undefined,
   skillType: SkillType,
-): Promise<CooldownResult> => {
-  let query = supabase
-    .from('skill_usage_log')
-    .select('created_at')
-    .eq('user_id', userId)
-    .eq('skill_type', skillType)
-    .order('created_at', { ascending: false })
-    .limit(1)
+): Promise<SkillUsageClaim> => {
+  const { data, error } = await supabase
+    .rpc('claim_skill_usage', {
+      p_user_id:        userId,
+      p_plan_id:        planId ?? null,
+      p_skill_type:     skillType,
+      p_cooldown_hours: COOLDOWN_HOURS[skillType],
+    })
+    .maybeSingle<{ allowed: boolean; usage_id: string | null; retry_at: string | null }>()
 
-  query = planId ? query.eq('plan_id', planId) : query.is('plan_id', null)
+  if (error || !data) {
+    // fail open: não bloqueia por erro de DB
+    console.error(`[cooldowns] claim_skill_usage falhou para ${skillType}:`, error?.message ?? 'sem resposta')
+    return { allowed: true }
+  }
 
-  const { data, error } = await query.maybeSingle()
-  if (error || !data) return { allowed: true } // fail open: não bloqueia por erro de DB
-
-  const cooldownMs = COOLDOWN_HOURS[skillType] * 60 * 60 * 1000
-  const retryAt    = new Date(new Date(data.created_at as string).getTime() + cooldownMs)
-
-  if (retryAt > new Date()) {
+  if (!data.allowed) {
     return {
       allowed:  false,
       cooldown: {
         cooldown: true,
-        retry_at: retryAt.toISOString(),
+        retry_at: new Date(data.retry_at as string).toISOString(),
         message:  COOLDOWN_MESSAGES[skillType],
       },
     }
   }
-  return { allowed: true }
+
+  return { allowed: true, usageId: data.usage_id ?? undefined }
 }
 
-export const recordSkillUsage = async (
-  userId: string,
-  planId: string | undefined,
-  skillType: SkillType,
-): Promise<void> => {
+// Devolve a reserva: a habilidade não chegou a ser entregue ao aluno.
+export const releaseSkillUsage = async (userId: string, claim: SkillUsageClaim): Promise<void> => {
+  if (!claim.usageId) return
   const { error } = await supabase
     .from('skill_usage_log')
-    .insert({ user_id: userId, plan_id: planId ?? null, skill_type: skillType })
+    .delete()
+    .eq('id', claim.usageId)
+    .eq('user_id', userId)
+  if (error) console.error('[cooldowns] falha ao liberar reserva:', error.message)
+}
 
-  if (error) console.error(`[cooldowns] falha ao registrar uso de ${skillType}:`, error.message)
+// Executa a habilidade mantendo a reserva só se ela terminar com sucesso.
+export const runWithSkillUsage = async <T>(
+  userId: string,
+  claim: SkillUsageClaim,
+  run: () => Promise<T>,
+): Promise<T> => {
+  try {
+    return await run()
+  } catch (error) {
+    await releaseSkillUsage(userId, claim)
+    throw error
+  }
 }

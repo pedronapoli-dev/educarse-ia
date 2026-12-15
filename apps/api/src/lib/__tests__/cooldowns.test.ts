@@ -1,132 +1,140 @@
 /**
  * Unit tests for apps/api/src/lib/cooldowns.ts
  *
- * Testa checkSkillCooldown (24h checkin / 168h recalibrate, escopo por plan_id
- * ou por usuário quando ausente) e recordSkillUsage.
+ * claimSkillUsage: parâmetros enviados ao RPC claim_skill_usage (24h checkin /
+ * 168h recalibrate, escopo por plan_id ou por usuário), tradução da recusa para
+ * CooldownResponse e fail open. releaseSkillUsage e runWithSkillUsage: a reserva
+ * só é apagada quando a habilidade falha.
+ *
+ * A janela de tempo e a atomicidade são decididas no Postgres e testadas em
+ * src/__tests__/concurrent-limits.test.ts.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-// ── Mock Supabase — query builder encadeável que sempre retorna a si mesmo ────
+// ── Mock Supabase ─────────────────────────────────────────────────────────────
 
-const { mockMaybeSingle, mockInsert, mockFrom, mockEq, mockIs } = vi.hoisted(() => {
-  const mockMaybeSingle = vi.fn()
-  const mockInsert      = vi.fn()
+const { mockRpc, mockClaimResult, mockFrom, mockDelete, mockEq } = vi.hoisted(() => {
+  const mockClaimResult = vi.fn()
+  const mockRpc = vi.fn(() => ({ maybeSingle: mockClaimResult }))
   const chain: Record<string, ReturnType<typeof vi.fn>> = {}
   const mockEq = vi.fn(() => chain)
-  const mockIs = vi.fn(() => chain)
-  chain.select      = vi.fn(() => chain)
-  chain.eq          = mockEq
-  chain.order       = vi.fn(() => chain)
-  chain.limit       = vi.fn(() => chain)
-  chain.is          = mockIs
-  chain.maybeSingle = mockMaybeSingle
-  chain.insert      = mockInsert
+  const mockDelete = vi.fn(() => chain)
+  chain.delete = mockDelete
+  chain.eq = mockEq
+  chain.then = vi.fn((resolve: (value: { error: null }) => unknown) => resolve({ error: null }))
   const mockFrom = vi.fn(() => chain)
-  return { mockMaybeSingle, mockInsert, mockFrom, mockEq, mockIs }
+  return { mockRpc, mockClaimResult, mockFrom, mockDelete, mockEq }
 })
 
 vi.mock('../supabase', () => ({
-  supabase: { from: mockFrom },
+  supabase: { rpc: mockRpc, from: mockFrom },
 }))
 
 // ── Imports após mock ─────────────────────────────────────────────────────────
 
-import { checkSkillCooldown, recordSkillUsage } from '../cooldowns'
-
-const HOUR = 60 * 60 * 1000
+import { claimSkillUsage, releaseSkillUsage, runWithSkillUsage } from '../cooldowns'
 
 beforeEach(() => {
   vi.clearAllMocks()
-  mockInsert.mockResolvedValue({ error: null })
 })
 
-// ── checkSkillCooldown ────────────────────────────────────────────────────────
+// ── claimSkillUsage ───────────────────────────────────────────────────────────
 
-describe('checkSkillCooldown', () => {
-  it('permite quando não há uso anterior', async () => {
-    mockMaybeSingle.mockResolvedValueOnce({ data: null, error: null })
-    const r = await checkSkillCooldown('u1', 'p1', 'checkin')
-    expect(r.allowed).toBe(true)
-    expect(r.cooldown).toBeUndefined()
+describe('claimSkillUsage', () => {
+  it('reserva checkin com cooldown de 24h no escopo do plano', async () => {
+    mockClaimResult.mockResolvedValueOnce({ data: { allowed: true, usage_id: 'usage-1', retry_at: null }, error: null })
+
+    const claim = await claimSkillUsage('u1', 'p1', 'checkin')
+
+    expect(mockRpc).toHaveBeenCalledWith('claim_skill_usage', {
+      p_user_id: 'u1', p_plan_id: 'p1', p_skill_type: 'checkin', p_cooldown_hours: 24,
+    })
+    expect(claim).toEqual({ allowed: true, usageId: 'usage-1' })
   })
 
-  it('falha aberta (allowed:true) quando DB retorna erro', async () => {
-    mockMaybeSingle.mockResolvedValueOnce({ data: null, error: { message: 'DB error' } })
-    const r = await checkSkillCooldown('u1', 'p1', 'checkin')
-    expect(r.allowed).toBe(true)
+  it('reserva recalibrate com cooldown de 168h e plan_id nulo quando ausente (Phase 1)', async () => {
+    mockClaimResult.mockResolvedValueOnce({ data: { allowed: true, usage_id: 'usage-2', retry_at: null }, error: null })
+
+    await claimSkillUsage('u1', undefined, 'recalibrate')
+
+    expect(mockRpc).toHaveBeenCalledWith('claim_skill_usage', {
+      p_user_id: 'u1', p_plan_id: null, p_skill_type: 'recalibrate', p_cooldown_hours: 168,
+    })
   })
 
-  it('bloqueia checkin feito há 1h (cooldown de 24h)', async () => {
-    const oneHourAgo = new Date(Date.now() - 1 * HOUR).toISOString()
-    mockMaybeSingle.mockResolvedValueOnce({ data: { created_at: oneHourAgo }, error: null })
+  it('traduz a recusa em CooldownResponse com a mensagem da habilidade', async () => {
+    mockClaimResult.mockResolvedValueOnce({
+      data: { allowed: false, usage_id: null, retry_at: '2026-06-11T00:00:00+00:00' }, error: null,
+    })
 
-    const r = await checkSkillCooldown('u1', 'p1', 'checkin')
-    expect(r.allowed).toBe(false)
-    expect(r.cooldown?.cooldown).toBe(true)
-    expect(r.cooldown?.message).toMatch(/check-in/i)
+    const claim = await claimSkillUsage('u1', 'p1', 'checkin')
 
-    const expectedRetry = new Date(oneHourAgo).getTime() + 24 * HOUR
-    expect(new Date(r.cooldown!.retry_at).getTime()).toBe(expectedRetry)
+    expect(claim).toEqual({
+      allowed: false,
+      cooldown: {
+        cooldown: true,
+        retry_at: '2026-06-11T00:00:00.000Z',
+        message:  'Você já fez check-in recentemente. Tente novamente mais tarde.',
+      },
+    })
   })
 
-  it('permite checkin feito há 25h (cooldown de 24h expirado)', async () => {
-    const twentyFiveHoursAgo = new Date(Date.now() - 25 * HOUR).toISOString()
-    mockMaybeSingle.mockResolvedValueOnce({ data: { created_at: twentyFiveHoursAgo }, error: null })
+  it('usa a mensagem de recalibração quando recusa recalibrate', async () => {
+    mockClaimResult.mockResolvedValueOnce({
+      data: { allowed: false, usage_id: null, retry_at: '2026-06-17T00:00:00+00:00' }, error: null,
+    })
 
-    const r = await checkSkillCooldown('u1', 'p1', 'checkin')
-    expect(r.allowed).toBe(true)
+    const claim = await claimSkillUsage('u1', 'p1', 'recalibrate')
+
+    expect(claim.cooldown?.message).toMatch(/recalibr/i)
   })
 
-  it('bloqueia recalibrate feito há 1 dia (cooldown de 168h/1 semana)', async () => {
-    const oneDayAgo = new Date(Date.now() - 24 * HOUR).toISOString()
-    mockMaybeSingle.mockResolvedValueOnce({ data: { created_at: oneDayAgo }, error: null })
+  it('falha aberta, sem reserva, quando o banco retorna erro', async () => {
+    mockClaimResult.mockResolvedValueOnce({ data: null, error: { message: 'DB error' } })
 
-    const r = await checkSkillCooldown('u1', 'p1', 'recalibrate')
-    expect(r.allowed).toBe(false)
-    expect(r.cooldown?.message).toMatch(/recalibr/i)
+    const claim = await claimSkillUsage('u1', 'p1', 'checkin')
 
-    const expectedRetry = new Date(oneDayAgo).getTime() + 168 * HOUR
-    expect(new Date(r.cooldown!.retry_at).getTime()).toBe(expectedRetry)
-  })
-
-  it('permite recalibrate feito há 8 dias (cooldown de 168h expirado)', async () => {
-    const eightDaysAgo = new Date(Date.now() - 8 * 24 * HOUR).toISOString()
-    mockMaybeSingle.mockResolvedValueOnce({ data: { created_at: eightDaysAgo }, error: null })
-
-    const r = await checkSkillCooldown('u1', 'p1', 'recalibrate')
-    expect(r.allowed).toBe(true)
-  })
-
-  it('filtra por plan_id quando fornecido', async () => {
-    mockMaybeSingle.mockResolvedValueOnce({ data: null, error: null })
-    await checkSkillCooldown('u1', 'p1', 'checkin')
-    expect(mockEq).toHaveBeenCalledWith('plan_id', 'p1')
-    expect(mockIs).not.toHaveBeenCalled()
-  })
-
-  it('filtra por plan_id nulo quando ausente (Phase 1)', async () => {
-    mockMaybeSingle.mockResolvedValueOnce({ data: null, error: null })
-    await checkSkillCooldown('u1', undefined, 'checkin')
-    expect(mockIs).toHaveBeenCalledWith('plan_id', null)
+    expect(claim).toEqual({ allowed: true })
   })
 })
 
-// ── recordSkillUsage ──────────────────────────────────────────────────────────
+// ── releaseSkillUsage ─────────────────────────────────────────────────────────
 
-describe('recordSkillUsage', () => {
-  it('insere registro com plan_id quando fornecido', async () => {
-    await recordSkillUsage('u1', 'p1', 'checkin')
-    expect(mockInsert).toHaveBeenCalledWith({ user_id: 'u1', plan_id: 'p1', skill_type: 'checkin' })
+describe('releaseSkillUsage', () => {
+  it('apaga a reserva do próprio usuário', async () => {
+    await releaseSkillUsage('u1', { allowed: true, usageId: 'usage-1' })
+
+    expect(mockFrom).toHaveBeenCalledWith('skill_usage_log')
+    expect(mockDelete).toHaveBeenCalled()
+    expect(mockEq).toHaveBeenCalledWith('id', 'usage-1')
+    expect(mockEq).toHaveBeenCalledWith('user_id', 'u1')
   })
 
-  it('insere registro com plan_id nulo quando ausente', async () => {
-    await recordSkillUsage('u1', undefined, 'recalibrate')
-    expect(mockInsert).toHaveBeenCalledWith({ user_id: 'u1', plan_id: null, skill_type: 'recalibrate' })
+  it('não faz nada quando não houve reserva', async () => {
+    await releaseSkillUsage('u1', { allowed: true })
+
+    expect(mockFrom).not.toHaveBeenCalled()
+  })
+})
+
+// ── runWithSkillUsage ─────────────────────────────────────────────────────────
+
+describe('runWithSkillUsage', () => {
+  const claim = { allowed: true, usageId: 'usage-1' }
+
+  it('mantém a reserva quando a habilidade termina', async () => {
+    const result = await runWithSkillUsage('u1', claim, async () => 'ok')
+
+    expect(result).toBe('ok')
+    expect(mockDelete).not.toHaveBeenCalled()
   })
 
-  it('não lança erro quando insert falha', async () => {
-    mockInsert.mockResolvedValueOnce({ error: { message: 'boom' } })
-    await expect(recordSkillUsage('u1', 'p1', 'checkin')).resolves.toBeUndefined()
+  it('apaga a reserva e repassa o erro quando a habilidade falha', async () => {
+    const failure = new Error('IA indisponível')
+
+    await expect(runWithSkillUsage('u1', claim, async () => { throw failure })).rejects.toBe(failure)
+
+    expect(mockEq).toHaveBeenCalledWith('id', 'usage-1')
   })
 })

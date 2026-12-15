@@ -2,7 +2,10 @@ import { FastifyPluginAsync } from 'fastify'
 import { supabase } from '../lib/supabase'
 import { getUserId } from '../plugins/auth'
 import { generateAndSavePlan, completeSession } from '../services/planService'
-import { checkAndIncrementApiCall, checkPlansLimit, countUserPlans, runWithApiCallRefund } from '../lib/limits'
+import {
+  PlanLimitReachedError, buildPlansLimited, checkAndIncrementApiCall, checkPlansLimit, countUserPlans, runWithApiCallRefund,
+} from '../lib/limits'
+import { PLAN_LIMITS } from '@educarseia/types'
 import type { UserPlan } from '@educarseia/types'
 
 export const plansRoutes: FastifyPluginAsync = async (fastify) => {
@@ -56,16 +59,25 @@ export const plansRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(402).send(callResult.limited)
 
     const sp = request.body.student_profile
-    const plan = await runWithApiCallRefund(userId, () => generateAndSavePlan({
-      userId, subjectId: request.body.subject_id,
-      hoursPerDay: request.body.hours_per_day, daysPerWeek: request.body.days_per_week,
-      examDate: request.body.exam_date, course: request.body.course,
-      enableSm2:     request.body.enable_sm2,
-      enableYoutube: request.body.enable_youtube,
-      priorKnowledgeLevel: sp?.prior_knowledge_level,
-      learningFormats:     sp?.learning_formats,
-      applicationContext:  sp?.application_context,
-    }))
+    let plan: Awaited<ReturnType<typeof generateAndSavePlan>>
+    try {
+      plan = await runWithApiCallRefund(userId, () => generateAndSavePlan({
+        userId, subjectId: request.body.subject_id, maxPlans: PLAN_LIMITS[userPlan].maxPlans,
+        hoursPerDay: request.body.hours_per_day, daysPerWeek: request.body.days_per_week,
+        examDate: request.body.exam_date, course: request.body.course,
+        enableSm2:     request.body.enable_sm2,
+        enableYoutube: request.body.enable_youtube,
+        priorKnowledgeLevel: sp?.prior_knowledge_level,
+        learningFormats:     sp?.learning_formats,
+        applicationContext:  sp?.application_context,
+      }))
+    } catch (error) {
+      // A IA respondeu, então a chamada não é estornada (ver runWithApiCallRefund)
+      if (error instanceof PlanLimitReachedError)
+        return reply.status(402).send(buildPlansLimited(await countUserPlans(userId), error.maxPlans))
+      throw error
+    }
+
     return reply.status(201).send({ plan, ...(callResult.warning ?? {}) })
   })
 

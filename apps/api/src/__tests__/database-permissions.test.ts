@@ -165,4 +165,32 @@ describe('permissões do role authenticated', () => {
       }
     })
   })
+
+  describe('funções de limite da API', () => {
+    it('não cria plano sem limite chamando create_plan_within_limit', async () => {
+      const { data: subject, error: subjectError } = await admin
+        .from('subjects').insert({ user_id: userId, name: 'Cálculo I' }).select('id').single()
+      expect(subjectError).toBeNull()
+
+      const { error } = await attacker.rpc('create_plan_within_limit', {
+        p_user_id: userId, p_limit: null, p_subject_id: subject!.id, p_title: 'Forjado',
+        p_hours_per_day: 2, p_days_per_week: 5, p_exam_date: null, p_total_weeks: 1,
+        p_schedule: [], p_application_context: null,
+      })
+
+      expect(error).not.toBeNull()
+      const { count } = await admin.from('plans').select('id', { count: 'exact', head: true }).eq('user_id', userId)
+      expect(count).toBe(0)
+    })
+
+    it('não reserva uso de habilidade chamando claim_skill_usage', async () => {
+      const { error } = await attacker.rpc('claim_skill_usage', {
+        p_user_id: userId, p_plan_id: null, p_skill_type: 'checkin', p_cooldown_hours: 24,
+      })
+
+      expect(error).not.toBeNull()
+      const { count } = await admin.from('skill_usage_log').select('id', { count: 'exact', head: true }).eq('user_id', userId)
+      expect(count).toBe(0)
+    })
+  })
 })

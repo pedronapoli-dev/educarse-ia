@@ -63,7 +63,7 @@ recalibrate: 168h (1 semana) por (user_id + plan_id)
 | Arquivo | Tipo | Cobertura |
 |---|---|---|
 | `lib/__tests__/limits.test.ts` | Unit | `checkPlansLimit` + `checkAndIncrementApiCall` — todos os tiers, reset mensal, warning 80%, fail-open |
-| `lib/__tests__/cooldowns.test.ts` | Unit | `checkSkillCooldown` + `recordSkillUsage` — 24h/168h, escopo plan_id/user |
+| `lib/__tests__/cooldowns.test.ts` | Unit | `claimSkillUsage` / `releaseSkillUsage` / `runWithSkillUsage` — parâmetros do RPC (24h/168h, escopo plan_id/user), recusa → `CooldownResponse`, reserva devolvida em falha |
 | `lib/__tests__/skillRouter.test.ts` | Unit | `routeSkill` — variantes por nível/urgência/fase/trend |
 | `lib/__tests__/anthropic.test.ts` | Unit | `generate` + `generateWithTools` — mockado |
 | `lib/__tests__/ementaStructureExtractor.test.ts` | Unit | Parser de ementas — casos reais e edge cases |

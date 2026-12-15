@@ -1,5 +1,6 @@
 import { generate } from '../lib/anthropic'
 import { supabase } from '../lib/supabase'
+import { PlanLimitReachedError } from '../lib/limits'
 import { generatePlanPrompt } from '../lib/prompts'
 import { routeSkill, inferStudentLevel, inferUrgency } from '../lib/skillRouter'
 import { calculateReviewSchedule } from '../lib/mcp/spacedRepTools'
@@ -9,6 +10,7 @@ import type { ScheduleWeek } from '@educarseia/types'
 export interface PlanInput {
   userId:               string
   subjectId:            string
+  maxPlans:             number | null   // null = ilimitado; conferido de novo na gravação
   hoursPerDay:          number
   daysPerWeek:          number
   examDate?:            string
@@ -115,18 +117,24 @@ export async function generateAndSavePlan(input: PlanInput) {
     days: week.days.map((day, dayIndex) => ({ ...day, day: dayIndex + 1 })),
   }))
 
+  // A contagem e a gravação acontecem juntas no Postgres: a verificação feita antes da
+  // IA não segura requisições simultâneas do mesmo aluno.
   const { data: plan, error: planError } = await supabase
-    .from('plans')
-    .insert({
-      user_id: input.userId, subject_id: input.subjectId,
-      title: generatedPlan.title, hours_per_day: input.hoursPerDay,
-      days_per_week: input.daysPerWeek, exam_date: input.examDate ?? null,
-      total_weeks: generatedPlan.total_weeks, schedule: generatedPlan.schedule,
-      application_context: input.applicationContext ?? null,
-      status: 'active', progress: 0,
+    .rpc('create_plan_within_limit', {
+      p_user_id:             input.userId,
+      p_limit:               input.maxPlans,
+      p_subject_id:          input.subjectId,
+      p_title:               generatedPlan.title,
+      p_hours_per_day:       input.hoursPerDay,
+      p_days_per_week:       input.daysPerWeek,
+      p_exam_date:           input.examDate ?? null,
+      p_total_weeks:         generatedPlan.total_weeks,
+      p_schedule:            generatedPlan.schedule,
+      p_application_context: input.applicationContext ?? null,
     })
-    .select().single()
+    .maybeSingle()
   if (planError) throw planError
+  if (!plan) throw new PlanLimitReachedError(input.maxPlans as number)
 
   return plan
 }
