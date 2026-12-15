@@ -102,7 +102,7 @@ describe('POST /api/checkout', () => {
     vi.resetModules()
 
     try {
-      const { checkoutRoutes: freshCheckoutRoutes } = await import('../checkout')
+      const { checkoutRoutes: freshCheckoutRoutes } = await import('../checkout.js')
       const app = await buildApp(freshCheckoutRoutes)
       const res = await app.inject({ method: 'POST', url: '/api/checkout', payload: { plan: 'basic' } })
 
