@@ -16,7 +16,7 @@ import Fastify, { type FastifyRequest, type FastifyReply } from 'fastify'
 
 const {
   mockFrom, queueResult,
-  mockCheckAndIncrementApiCall, mockGenerateAndSaveExercises, mockAnswerExercise,
+  mockCheckAndIncrementApiCall, mockGetUserPlan, mockGenerateAndSaveExercises, mockAnswerExercise,
   mockIsPlanOwnedByUser,
 } = vi.hoisted(() => {
   type Result = { data: unknown; error: unknown }
@@ -35,6 +35,7 @@ const {
     mockFrom:    vi.fn(() => raw),
     queueResult: (result: Result) => { queue.push(result) },
     mockCheckAndIncrementApiCall: vi.fn(),
+    mockGetUserPlan:              vi.fn(),
     mockGenerateAndSaveExercises: vi.fn(),
     mockAnswerExercise:           vi.fn(),
     mockIsPlanOwnedByUser:        vi.fn(),
@@ -46,6 +47,7 @@ vi.mock('../../lib/supabase', () => ({
 }))
 
 vi.mock('../../lib/limits', () => ({
+  getUserPlan: mockGetUserPlan,
   checkAndIncrementApiCall: mockCheckAndIncrementApiCall,
   runWithApiCallRefund: (_userId: string, run: () => Promise<unknown>) => run(),
 }))
@@ -84,6 +86,7 @@ const VALID_BODY = {
 beforeEach(() => {
   vi.clearAllMocks()
   mockIsPlanOwnedByUser.mockResolvedValue(true)
+  mockGetUserPlan.mockResolvedValue('free')
 })
 
 describe('POST /api/exercises/generate', () => {
@@ -100,7 +103,6 @@ describe('POST /api/exercises/generate', () => {
   })
 
   it('retorna 402 com LimitedResponse quando o limite de calls foi atingido', async () => {
-    queueResult({ data: { plan: 'free' }, error: null })
     mockCheckAndIncrementApiCall.mockResolvedValueOnce({
       allowed: false,
       limited: { limited: true, upgrade_url: '/planos', usage: { used: 10, max: 10, percent: 100 } },
@@ -119,7 +121,6 @@ describe('POST /api/exercises/generate', () => {
   })
 
   it('retorna 201 com warning quando uso atinge 80%', async () => {
-    queueResult({ data: { plan: 'free' }, error: null })
     mockCheckAndIncrementApiCall.mockResolvedValueOnce({
       allowed: true,
       warning: { warning: true, usage: { used: 9, max: 10, percent: 90 } },
@@ -138,7 +139,6 @@ describe('POST /api/exercises/generate', () => {
   })
 
   it('retorna 201 sem warning quando uso está abaixo de 80%', async () => {
-    queueResult({ data: { plan: 'free' }, error: null })
     mockCheckAndIncrementApiCall.mockResolvedValueOnce({ allowed: true })
     mockGenerateAndSaveExercises.mockResolvedValueOnce([{ id: 'ex-1' }])
 

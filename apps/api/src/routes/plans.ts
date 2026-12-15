@@ -3,10 +3,9 @@ import { supabase } from '../lib/supabase'
 import { getUserId } from '../plugins/auth'
 import { generateAndSavePlan, completeSession } from '../services/planService'
 import {
-  PlanLimitReachedError, buildPlansLimited, checkAndIncrementApiCall, checkPlansLimit, countUserPlans, runWithApiCallRefund,
+  PlanLimitReachedError, buildPlansLimited, checkAndIncrementApiCall, checkPlansLimit, countUserPlans, getUserPlan, runWithApiCallRefund,
 } from '../lib/limits'
 import { PLAN_LIMITS } from '@educarseia/types'
-import type { UserPlan } from '@educarseia/types'
 
 export const plansRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.post<{
@@ -47,8 +46,7 @@ export const plansRoutes: FastifyPluginAsync = async (fastify) => {
       } } },
   }, async (request, reply) => {
     const userId = getUserId(request)
-    const { data: user } = await supabase.from('users').select('plan').eq('id', userId).single()
-    const userPlan = (user?.plan ?? 'free') as UserPlan
+    const userPlan = await getUserPlan(userId)
 
     const limitResult = await checkPlansLimit(userId, userPlan, await countUserPlans(userId))
     if (!limitResult.allowed)

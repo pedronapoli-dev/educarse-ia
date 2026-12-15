@@ -15,7 +15,7 @@ import multipart from '@fastify/multipart'
 const {
   supabaseMock,
   mockParseSubjectFromText, mockParseSubjectFromPdf, mockSaveSubject, mockCompleteEmentarioEntries,
-  MockPdfProcessingError, mockCheckAndIncrementApiCall, mockRunWithApiCallRefund,
+  MockPdfProcessingError, mockCheckAndIncrementApiCall, mockGetUserPlan, mockRunWithApiCallRefund,
 } = vi.hoisted(() => {
   type Result = { data: unknown; error: unknown; count?: number | null }
   const queue: Result[] = []
@@ -54,6 +54,7 @@ const {
     mockCompleteEmentarioEntries: vi.fn(),
     MockPdfProcessingError,
     mockCheckAndIncrementApiCall: vi.fn(),
+    mockGetUserPlan:              vi.fn(),
     mockRunWithApiCallRefund:     vi.fn((_userId: string, run: () => Promise<unknown>) => run()),
   }
 })
@@ -65,6 +66,7 @@ vi.mock('../../lib/supabase', () => ({
 vi.mock('../../lib/limits', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../lib/limits')>(),
   checkAndIncrementApiCall: mockCheckAndIncrementApiCall,
+  getUserPlan:              mockGetUserPlan,
   runWithApiCallRefund:     mockRunWithApiCallRefund,
 }))
 
@@ -110,6 +112,7 @@ const quotaExhausted = {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mockGetUserPlan.mockResolvedValue('free')
   mockCheckAndIncrementApiCall.mockResolvedValue({ allowed: true })
 })
 
@@ -162,7 +165,7 @@ describe('POST /api/subjects/upload', () => {
 
   it('retorna a lista de disciplinas e o teto do usuário quando PDF é ementário', async () => {
     mockParseSubjectFromPdf.mockResolvedValueOnce({ kind: 'ementario', entries: ementarioEntries })
-    supabaseMock.queueResult({ data: { plan: 'free' }, error: null })
+    mockGetUserPlan.mockResolvedValueOnce('free')
     supabaseMock.queueResult({ data: null, error: null, count: 1 })
 
     const form = new FormData()
@@ -262,7 +265,7 @@ describe('POST /api/subjects/text', () => {
   it('retorna a lista de disciplinas quando texto é ementário', async () => {
     const text = 'ementário com 2 disciplinas detalhadas '.repeat(3)
     mockParseSubjectFromText.mockResolvedValueOnce({ kind: 'ementario', entries: ementarioEntries })
-    supabaseMock.queueResult({ data: { plan: 'pro' }, error: null })
+    mockGetUserPlan.mockResolvedValueOnce('pro')
     supabaseMock.queueResult({ data: null, error: null, count: 30 })
 
     const app = await buildApp()
@@ -306,7 +309,7 @@ describe('POST /api/subjects/ementario/complete', () => {
   const completeUrl = '/api/subjects/ementario/complete'
 
   it('completa com IA apenas as disciplinas escolhidas', async () => {
-    supabaseMock.queueResult({ data: { plan: 'pro' }, error: null })
+    mockGetUserPlan.mockResolvedValueOnce('pro')
     supabaseMock.queueResult({ data: null, error: null, count: 3 })
     mockCompleteEmentarioEntries.mockResolvedValueOnce([parsedSubject])
 
@@ -321,7 +324,7 @@ describe('POST /api/subjects/ementario/complete', () => {
   })
 
   it('retorna 402 sem chamar a IA quando a escolha excede o saldo de planos', async () => {
-    supabaseMock.queueResult({ data: { plan: 'free' }, error: null })
+    mockGetUserPlan.mockResolvedValueOnce('free')
     supabaseMock.queueResult({ data: null, error: null, count: 1 })
     const entries = [{ source_text: validSourceText }, { source_text: validSourceText }]
 

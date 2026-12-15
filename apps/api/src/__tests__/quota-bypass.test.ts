@@ -17,9 +17,10 @@ vi.mock('@anthropic-ai/sdk', () => ({
 }))
 
 import { PLAN_LIMITS } from '@educarseia/types'
-import { checkAndIncrementApiCall, refundApiCall } from '../lib/limits'
+import { AccountNotFoundError, checkAndIncrementApiCall, refundApiCall } from '../lib/limits'
 import { plansRoutes } from '../routes/plans'
 import { subjectsRoutes } from '../routes/subjects'
+import { skillsRoutes } from '../routes/skills'
 import { createTestUser, deleteTestUser, getAdmin, signInAsTestUser } from './helpers/fixtures'
 import { buildTestApp } from './helpers/setup'
 
@@ -48,6 +49,7 @@ describe('cota mensal de IA', () => {
     app = await buildTestApp(userId, async (fastify) => {
       await fastify.register(subjectsRoutes, { prefix: '/api/subjects' })
       await fastify.register(plansRoutes, { prefix: '/api/plans' })
+      await fastify.register(skillsRoutes, { prefix: '/api/skills' })
     })
   })
 
@@ -236,6 +238,39 @@ describe('cota mensal de IA', () => {
       const usage = await readUsage()
       expect(usage.api_calls_this_month).toBe(1)
       expect(new Date(usage.api_calls_reset_at!).getTime()).toBeGreaterThan(Date.now())
+    })
+  })
+
+  // O JWT continua válido por até 1h depois de DELETE /api/account: sem a linha em
+  // public.users não há cota a cobrar, então a IA não pode ser chamada.
+  describe('conta excluída com token ainda válido', () => {
+    const DIAGNOSE_BODY = {
+      subject_name: 'Cálculo I', topics: ['Limites'], prior_knowledge_level: 3,
+      learning_formats: ['leitura'], application_context: 'Prova', weekly_hours: 6,
+    }
+    const CHECKIN_BODY = {
+      week: 1, topics_covered: ['Limites'], mastery_criteria_results: [], spaced_reviews_done: true,
+      difficulties: 'Nenhuma', hours_studied_this_week: 8, hours_planned_this_week: 10, application_context: 'Prova',
+    }
+
+    beforeEach(async () => {
+      mockCreateMessage.mockResolvedValue(AI_SUBJECT)
+      await deleteTestUser(userId)
+    })
+
+    it('não cobra a cota de quem não existe mais', async () => {
+      await expect(checkAndIncrementApiCall(userId, 'free')).rejects.toBeInstanceOf(AccountNotFoundError)
+    })
+
+    it.each([
+      ['/api/subjects/text', { text: SUBJECT_TEXT }],
+      ['/api/skills/diagnose', DIAGNOSE_BODY],
+      ['/api/skills/checkin', CHECKIN_BODY],
+    ])('responde 401 em %s sem chamar a IA', async (url, payload) => {
+      const response = await app.inject({ method: 'POST', url, payload })
+
+      expect(response.statusCode).toBe(401)
+      expect(mockCreateMessage).not.toHaveBeenCalled()
     })
   })
 

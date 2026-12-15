@@ -15,6 +15,29 @@ const buildUsage = (used: number, max: number | null) => ({
   percent: max === null ? 0 : Math.round((used / max) * 100),
 })
 
+// ── Conta do aluno ────────────────────────────────────────────────────────────
+
+// O JWT continua válido por até 1h depois de excluir a conta, mas a linha em
+// public.users já não existe: sem ela não há plano nem cota, então a requisição é recusada.
+export class AccountNotFoundError extends Error {
+  readonly statusCode = 401
+  constructor() {
+    super('Conta não encontrada. Entre novamente.')
+    this.name = 'AccountNotFoundError'
+  }
+}
+
+export const getUserPlan = async (userId: string): Promise<UserPlan> => {
+  const { data, error } = await supabase
+    .from('users')
+    .select('plan')
+    .eq('id', userId)
+    .maybeSingle<{ plan: UserPlan }>()
+  if (error) throw error
+  if (!data) throw new AccountNotFoundError()
+  return data.plan
+}
+
 // ── Verificação de limite de planos ──────────────────────────────────────────
 
 export interface PlansLimitResult {
@@ -115,11 +138,9 @@ export const checkAndIncrementApiCall = async (
     .rpc('consume_api_calls', { p_user_id: userId, p_amount: amount, p_limit: maxApiCallsPerMonth })
     .maybeSingle<{ allowed: boolean; used: number }>()
 
-  if (error || !data) {
-    // fail open: não bloqueia por erro de DB
-    console.error('[limits] consume_api_calls falhou:', error?.message ?? 'usuário não encontrado')
-    return { allowed: true }
-  }
+  // Fail closed: liberar a IA quando a cota não pode ser cobrada é gasto sem limite
+  if (error) throw error
+  if (!data) throw new AccountNotFoundError()
 
   if (maxApiCallsPerMonth === null) return { allowed: true }
 

@@ -1,9 +1,9 @@
 import { FastifyPluginAsync } from 'fastify'
-import type { PlanPhase, UserPlan } from '@educarseia/types'
+import type { PlanPhase } from '@educarseia/types'
 import { supabase } from '../lib/supabase'
 import { getUserId } from '../plugins/auth'
 import { generateAndSaveExercises, answerExercise } from '../services/exerciseService'
-import { checkAndIncrementApiCall, runWithApiCallRefund } from '../lib/limits'
+import { checkAndIncrementApiCall, getUserPlan, runWithApiCallRefund } from '../lib/limits'
 import { isPlanOwnedByUser } from '../lib/plan-ownership'
 
 export const exercisesRoutes: FastifyPluginAsync = async (fastify) => {
@@ -21,8 +21,7 @@ export const exercisesRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(404).send({ error: 'Plano não encontrado.' })
     }
 
-    const { data: user } = await supabase.from('users').select('plan').eq('id', userId).single()
-    const callResult = await checkAndIncrementApiCall(userId, (user?.plan ?? 'free') as UserPlan)
+    const callResult = await checkAndIncrementApiCall(userId, await getUserPlan(userId))
     if (!callResult.allowed) return reply.status(402).send(callResult.limited)
 
     const exercises = await runWithApiCallRefund(userId, () => generateAndSaveExercises({ userId, planId: request.body.plan_id,

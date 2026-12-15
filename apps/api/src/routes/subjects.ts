@@ -6,6 +6,7 @@ import {
   checkPlansLimit,
   countUserPlans,
   getEmentarioSelectionLimit,
+  getUserPlan,
   runWithApiCallRefund,
 } from '../lib/limits'
 import {
@@ -53,11 +54,6 @@ const PDF_ERROR_RESPONSES: Record<PdfProcessingErrorCode, { status: number; erro
     message: 'Encontramos várias ementas neste documento, mas não conseguimos separar as disciplinas. Envie apenas as páginas da disciplina que você quer estudar.',
     hint: MANUAL_TEXT_HINT,
   },
-}
-
-const getUserPlan = async (userId: string): Promise<UserPlan> => {
-  const { data } = await supabase.from('users').select('plan').eq('id', userId).single()
-  return (data?.plan ?? 'free') as UserPlan
 }
 
 const sendParseOutcome = async (

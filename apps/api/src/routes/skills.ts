@@ -1,11 +1,9 @@
 import { FastifyPluginAsync } from 'fastify'
-import type { UserPlan } from '@educarseia/types'
 import { runDiagnosis }     from '../services/diagnoseService'
 import { runCheckin }       from '../services/checkinService'
 import { runRecalibration } from '../services/recalibrateService'
-import { supabase }         from '../lib/supabase'
 import { getUserId }        from '../plugins/auth'
-import { checkAndIncrementApiCall, runWithApiCallRefund } from '../lib/limits'
+import { checkAndIncrementApiCall, getUserPlan, runWithApiCallRefund } from '../lib/limits'
 import { claimSkillUsage, releaseSkillUsage, runWithSkillUsage } from '../lib/cooldowns'
 import { isPlanOwnedByUser } from '../lib/plan-ownership'
 
@@ -48,8 +46,7 @@ export const skillsRoutes: FastifyPluginAsync = async (fastify) => {
   }, async (request, reply) => {
     const userId = getUserId(request)
 
-    const { data: user } = await supabase.from('users').select('plan').eq('id', userId).single()
-    const callResult = await checkAndIncrementApiCall(userId, (user?.plan ?? 'free') as UserPlan)
+    const callResult = await checkAndIncrementApiCall(userId, await getUserPlan(userId))
     if (!callResult.allowed) return reply.status(402).send(callResult.limited)
 
     const result = await runWithApiCallRefund(userId, () => runDiagnosis({
@@ -114,11 +111,11 @@ export const skillsRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(404).send({ error: 'Plano não encontrado.' })
     }
 
+    const userPlan = await getUserPlan(userId)
     const usageClaim = await claimSkillUsage(userId, planId, 'checkin')
     if (!usageClaim.allowed) return reply.status(429).send(usageClaim.cooldown)
 
-    const { data: user } = await supabase.from('users').select('plan').eq('id', userId).single()
-    const callResult = await checkAndIncrementApiCall(userId, (user?.plan ?? 'free') as UserPlan)
+    const callResult = await checkAndIncrementApiCall(userId, userPlan)
     if (!callResult.allowed) {
       await releaseSkillUsage(userId, usageClaim)
       return reply.status(402).send(callResult.limited)
@@ -180,11 +177,11 @@ export const skillsRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(404).send({ error: 'Plano não encontrado.' })
     }
 
+    const userPlan = await getUserPlan(userId)
     const usageClaim = await claimSkillUsage(userId, planId, 'recalibrate')
     if (!usageClaim.allowed) return reply.status(429).send(usageClaim.cooldown)
 
-    const { data: user } = await supabase.from('users').select('plan').eq('id', userId).single()
-    const callResult = await checkAndIncrementApiCall(userId, (user?.plan ?? 'free') as UserPlan)
+    const callResult = await checkAndIncrementApiCall(userId, userPlan)
     if (!callResult.allowed) {
       await releaseSkillUsage(userId, usageClaim)
       return reply.status(402).send(callResult.limited)

@@ -2,7 +2,7 @@
  * Unit tests for apps/api/src/lib/limits.ts
  *
  * Testa checkPlansLimit e checkAndIncrementApiCall para todos os tiers, aviso de
- * 80% e fail-open em erro de DB. Atomicidade e reset mensal vivem no Postgres:
+ * 80% e recusa (fail closed) em erro de DB ou conta inexistente. Atomicidade e reset mensal vivem no Postgres:
  * ver src/__tests__/quota-bypass.test.ts.
  */
 
@@ -10,16 +10,24 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 // ── Mock Supabase — vi.hoisted() garante inicialização antes do hoist de vi.mock ─
 
-const { mockMaybeSingle, mockRpc } = vi.hoisted(() => {
+const { mockMaybeSingle, mockRpc, mockFrom, mockSelect, mockEq } = vi.hoisted(() => {
   const mockMaybeSingle = vi.fn()
-  return { mockMaybeSingle, mockRpc: vi.fn(() => ({ maybeSingle: mockMaybeSingle })) }
+  const mockEq = vi.fn(() => ({ maybeSingle: mockMaybeSingle }))
+  const mockSelect = vi.fn(() => ({ eq: mockEq }))
+  return {
+    mockMaybeSingle,
+    mockRpc: vi.fn(() => ({ maybeSingle: mockMaybeSingle })),
+    mockFrom: vi.fn(() => ({ select: mockSelect })),
+    mockSelect,
+    mockEq,
+  }
 })
 
-vi.mock('../supabase', () => ({ supabase: { rpc: mockRpc } }))
+vi.mock('../supabase', () => ({ supabase: { rpc: mockRpc, from: mockFrom } }))
 
 // ── Imports após mock ─────────────────────────────────────────────────────────
 
-import { checkPlansLimit, checkAndIncrementApiCall } from '../limits'
+import { AccountNotFoundError, checkPlansLimit, checkAndIncrementApiCall, getUserPlan } from '../limits'
 
 // ── checkPlansLimit ───────────────────────────────────────────────────────────
 
@@ -109,14 +117,17 @@ describe('checkAndIncrementApiCall', () => {
     expect(await checkAndIncrementApiCall('u1', 'max')).toEqual({ allowed: true })
   })
 
-  it.each([
-    ['o DB retorna erro', { message: 'DB error' }],
-    ['o usuário não existe', null],
-  ])('falha aberta e registra quando %s', async (_description, error) => {
-    quotaReturns(null, error)
+  it('repassa o erro do banco em vez de liberar a chamada', async () => {
+    const dbError = { message: 'DB error' }
+    quotaReturns(null, dbError)
 
-    expect(await checkAndIncrementApiCall('u1', 'free')).toEqual({ allowed: true })
-    expect(console.error).toHaveBeenCalled()
+    await expect(checkAndIncrementApiCall('u1', 'free')).rejects.toBe(dbError)
+  })
+
+  it('recusa a chamada de uma conta que não existe mais', async () => {
+    quotaReturns(null)
+
+    await expect(checkAndIncrementApiCall('u1', 'free')).rejects.toBeInstanceOf(AccountNotFoundError)
   })
 
   it('bloqueia com o uso atual quando a cota acabou', async () => {
@@ -141,5 +152,35 @@ describe('checkAndIncrementApiCall', () => {
     quotaReturns({ allowed: true, used: 7 })
 
     expect(await checkAndIncrementApiCall('u1', 'free')).toEqual({ allowed: true })
+  })
+})
+
+// ── getUserPlan ───────────────────────────────────────────────────────────────
+
+describe('getUserPlan', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('lê o plano do próprio usuário', async () => {
+    mockMaybeSingle.mockResolvedValueOnce({ data: { plan: 'pro' }, error: null })
+
+    expect(await getUserPlan('u1')).toBe('pro')
+    expect(mockFrom).toHaveBeenCalledWith('users')
+    expect(mockSelect).toHaveBeenCalledWith('plan')
+    expect(mockEq).toHaveBeenCalledWith('id', 'u1')
+  })
+
+  it('repassa o erro do banco em vez de assumir o plano free', async () => {
+    const dbError = { message: 'DB error' }
+    mockMaybeSingle.mockResolvedValueOnce({ data: null, error: dbError })
+
+    await expect(getUserPlan('u1')).rejects.toBe(dbError)
+  })
+
+  it('recusa uma conta que não existe mais', async () => {
+    mockMaybeSingle.mockResolvedValueOnce({ data: null, error: null })
+
+    await expect(getUserPlan('u1')).rejects.toMatchObject({ name: 'AccountNotFoundError', statusCode: 401 })
   })
 })
