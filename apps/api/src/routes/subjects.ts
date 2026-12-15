@@ -20,7 +20,25 @@ import {
 } from '../services/subjectService'
 import type { PdfProcessingErrorCode, SubjectParseOutcome } from '../services/subjectService'
 import { MAX_EMENTARIO_ENTRY_CHARS, MAX_EMENTARIO_SELECTION, MAX_SUBJECT_TEXT_CHARS } from '@educarseia/types'
+import { ID_PARAMS_SCHEMA, LABEL_SCHEMA, REQUIRED_LABEL_SCHEMA } from '../lib/request-schemas'
 import type { SubjectSourceType, UserPlan } from '@educarseia/types'
+
+const NULLABLE_LABEL_SCHEMA = { ...LABEL_SCHEMA, type: ['string', 'null'] }
+
+type SubjectPatch = Partial<{ name: string; code: string | null; course: string | null; university: string | null; credits: number | null }>
+
+const SUBJECT_PATCH_SCHEMA = {
+  type: 'object',
+  minProperties: 1,
+  additionalProperties: false,
+  properties: {
+    name:       REQUIRED_LABEL_SCHEMA,
+    code:       NULLABLE_LABEL_SCHEMA,
+    course:     NULLABLE_LABEL_SCHEMA,
+    university: NULLABLE_LABEL_SCHEMA,
+    credits:    { type: ['integer', 'null'], minimum: 0, maximum: 100 },
+  },
+}
 
 const MANUAL_TEXT_HINT = 'Você pode copiar o texto da ementa e usar a opção "Inserir texto".'
 
@@ -183,7 +201,10 @@ export const subjectsRoutes: FastifyPluginAsync = async (fastify) => {
     return { subjects: data }
   })
 
-  fastify.get<{ Params: { id: string } }>('/:id', { preHandler: [fastify.authenticate] }, async (request, reply) => {
+  fastify.get<{ Params: { id: string } }>('/:id', {
+    preHandler: [fastify.authenticate],
+    schema: { params: ID_PARAMS_SCHEMA },
+  }, async (request, reply) => {
     const userId = getUserId(request)
     const { data, error } = await supabase.from('subjects').select('*')
       .eq('id', request.params.id).eq('user_id', userId).single()
@@ -191,20 +212,21 @@ export const subjectsRoutes: FastifyPluginAsync = async (fastify) => {
     return { subject: data }
   })
 
-  fastify.patch<{ Params: { id: string } }>('/:id', { preHandler: [fastify.authenticate] }, async (request, reply) => {
+  fastify.patch<{ Params: { id: string }; Body: SubjectPatch }>('/:id', {
+    preHandler: [fastify.authenticate],
+    schema: { params: ID_PARAMS_SCHEMA, body: SUBJECT_PATCH_SCHEMA },
+  }, async (request, reply) => {
     const userId = getUserId(request)
-    const body = request.body as Partial<{ name: string; code: string | null; course: string | null; university: string | null; credits: number | null }>
-    const allowed: Record<string, unknown> = {}
-    for (const key of ['name', 'code', 'course', 'university', 'credits'] as const) {
-      if (key in body) allowed[key] = body[key]
-    }
     const { data, error } = await supabase.from('subjects')
-      .update(allowed).eq('id', request.params.id).eq('user_id', userId).select().single()
+      .update(request.body).eq('id', request.params.id).eq('user_id', userId).select().single()
     if (error || !data) return reply.status(404).send({ error: 'Ementa não encontrada' })
     return { subject: data }
   })
 
-  fastify.delete<{ Params: { id: string } }>('/:id', { preHandler: [fastify.authenticate] }, async (request, reply) => {
+  fastify.delete<{ Params: { id: string } }>('/:id', {
+    preHandler: [fastify.authenticate],
+    schema: { params: ID_PARAMS_SCHEMA },
+  }, async (request, reply) => {
     const userId = getUserId(request)
     const { error } = await supabase.from('subjects').delete().eq('id', request.params.id).eq('user_id', userId)
     if (error) throw error

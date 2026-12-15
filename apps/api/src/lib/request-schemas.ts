@@ -31,3 +31,8 @@ export const PREVIOUS_BLOCKS_SCHEMA = { type: 'array', maxItems: MAX_PREVIOUS_BL
 
 /** Horas numa semana: o máximo físico. */
 export const WEEKLY_HOURS_SCHEMA = { type: 'number', minimum: 0, maximum: 168 }
+
+export const UUID_SCHEMA = { type: 'string', format: 'uuid' }
+
+/** Params de rotas `/:id`: id que não é UUID vira 400, não erro do Postgres. */
+export const ID_PARAMS_SCHEMA = { type: 'object', required: ['id'], properties: { id: UUID_SCHEMA } }

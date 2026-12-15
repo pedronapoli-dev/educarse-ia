@@ -79,7 +79,7 @@ const buildApp = async () => {
 }
 
 const VALID_BODY = {
-  subject_id:    'subject-1',
+  subject_id:    '22222222-2222-4222-8222-222222222222',
   hours_per_day: 2,
   days_per_week: 5,
 }
@@ -161,7 +161,7 @@ describe('POST /api/plans', () => {
     expect(res.statusCode).toBe(201)
     expect(res.json()).toEqual({ plan: { id: 'plan-1', title: 'Plano de teste' } })
     expect(mockGenerateAndSavePlan).toHaveBeenCalledWith(
-      expect.objectContaining({ userId: TEST_USER_ID, subjectId: 'subject-1' })
+      expect.objectContaining({ userId: TEST_USER_ID, subjectId: VALID_BODY.subject_id })
     )
     expect(mockRunWithApiCallRefund).toHaveBeenCalledWith(TEST_USER_ID, expect.any(Function))
   })
@@ -206,7 +206,7 @@ describe('GET /api/plans/:id', () => {
     queueResult({ data: { id: 'plan-1', title: 'Plano 1', subjects: { id: 'subject-1', name: 'Cálculo I' } }, error: null })
 
     const app = await buildApp()
-    const res = await app.inject({ method: 'GET', url: '/api/plans/plan-1' })
+    const res = await app.inject({ method: 'GET', url: '/api/plans/11111111-1111-4111-8111-111111111111' })
 
     expect(res.statusCode).toBe(200)
     expect(res.json()).toEqual({ plan: { id: 'plan-1', title: 'Plano 1', subjects: { id: 'subject-1', name: 'Cálculo I' } } })
@@ -216,7 +216,7 @@ describe('GET /api/plans/:id', () => {
     queueResult({ data: null, error: null })
 
     const app = await buildApp()
-    const res = await app.inject({ method: 'GET', url: '/api/plans/outro-id' })
+    const res = await app.inject({ method: 'GET', url: '/api/plans/22222222-2222-4222-8222-222222222222' })
 
     expect(res.statusCode).toBe(404)
     expect(res.json()).toEqual({ error: 'Plano não encontrado' })
@@ -271,9 +271,32 @@ describe('DELETE /api/plans/:id', () => {
     queueResult({ data: null, error: null })
 
     const app = await buildApp()
-    const res = await app.inject({ method: 'DELETE', url: '/api/plans/plan-1' })
+    const res = await app.inject({ method: 'DELETE', url: '/api/plans/11111111-1111-4111-8111-111111111111' })
 
     expect(res.statusCode).toBe(204)
     expect(mockFrom).toHaveBeenCalledWith('plans')
+  })
+})
+
+// ── Validação de ids ──────────────────────────────────────────────────────────
+
+describe('validação de ids dos planos', () => {
+  it.each([
+    ['GET', '/api/plans/nao-e-uuid'],
+    ['DELETE', '/api/plans/nao-e-uuid'],
+  ] as const)('%s %s retorna 400 sem consultar o banco', async (method, url) => {
+    const app = await buildApp()
+    const res = await app.inject({ method, url })
+
+    expect(res.statusCode).toBe(400)
+    expect(mockFrom).not.toHaveBeenCalled()
+  })
+
+  it('POST retorna 400 sem gastar IA quando subject_id não é um UUID', async () => {
+    const app = await buildApp()
+    const res = await app.inject({ method: 'POST', url: '/api/plans', payload: { ...VALID_BODY, subject_id: 'nao-e-uuid' } })
+
+    expect(res.statusCode).toBe(400)
+    expect(mockCheckAndIncrementApiCall).not.toHaveBeenCalled()
   })
 })

@@ -83,7 +83,7 @@ vi.mock('../../services/subjectService', () => ({
 
 // ── Imports após mock ─────────────────────────────────────────────────────
 
-import { MAX_SUBJECT_TEXT_CHARS } from '@educarseia/types'
+import { MAX_LABEL_CHARS, MAX_SUBJECT_TEXT_CHARS } from '@educarseia/types'
 import { subjectsRoutes } from '../subjects'
 
 const TEST_USER_ID = 'user-1'
@@ -404,7 +404,7 @@ describe('GET /api/subjects/:id', () => {
     supabaseMock.queueResult({ data: { id: 'subject-1', name: 'Cálculo I' }, error: null })
 
     const app = await buildApp()
-    const res = await app.inject({ method: 'GET', url: '/api/subjects/subject-1' })
+    const res = await app.inject({ method: 'GET', url: '/api/subjects/11111111-1111-4111-8111-111111111111' })
 
     expect(res.statusCode).toBe(200)
     expect(res.json()).toEqual({ subject: { id: 'subject-1', name: 'Cálculo I' } })
@@ -414,7 +414,7 @@ describe('GET /api/subjects/:id', () => {
     supabaseMock.queueResult({ data: null, error: null })
 
     const app = await buildApp()
-    const res = await app.inject({ method: 'GET', url: '/api/subjects/outro-id' })
+    const res = await app.inject({ method: 'GET', url: '/api/subjects/22222222-2222-4222-8222-222222222222' })
 
     expect(res.statusCode).toBe(404)
     expect(res.json()).toEqual({ error: 'Ementa não encontrada' })
@@ -428,7 +428,7 @@ describe('PATCH /api/subjects/:id', () => {
     supabaseMock.queueResult({ data: { id: 'subject-1', name: 'Cálculo I — Atualizado' }, error: null })
 
     const app = await buildApp()
-    const res = await app.inject({ method: 'PATCH', url: '/api/subjects/subject-1', payload: { name: 'Cálculo I — Atualizado' } })
+    const res = await app.inject({ method: 'PATCH', url: '/api/subjects/11111111-1111-4111-8111-111111111111', payload: { name: 'Cálculo I — Atualizado' } })
 
     expect(res.statusCode).toBe(200)
     expect(res.json()).toEqual({ subject: { id: 'subject-1', name: 'Cálculo I — Atualizado' } })
@@ -438,7 +438,7 @@ describe('PATCH /api/subjects/:id', () => {
     supabaseMock.queueResult({ data: null, error: null })
 
     const app = await buildApp()
-    const res = await app.inject({ method: 'PATCH', url: '/api/subjects/outro-id', payload: { name: 'X' } })
+    const res = await app.inject({ method: 'PATCH', url: '/api/subjects/22222222-2222-4222-8222-222222222222', payload: { name: 'X' } })
 
     expect(res.statusCode).toBe(404)
     expect(res.json()).toEqual({ error: 'Ementa não encontrada' })
@@ -452,9 +452,50 @@ describe('DELETE /api/subjects/:id', () => {
     supabaseMock.queueResult({ data: null, error: null })
 
     const app = await buildApp()
-    const res = await app.inject({ method: 'DELETE', url: '/api/subjects/subject-1' })
+    const res = await app.inject({ method: 'DELETE', url: '/api/subjects/11111111-1111-4111-8111-111111111111' })
 
     expect(res.statusCode).toBe(204)
     expect(supabaseMock.from).toHaveBeenCalledWith('subjects')
+  })
+})
+
+// ── Validação de ids e do PATCH ───────────────────────────────────────────────
+
+describe('validação de entrada das ementas', () => {
+  it.each([
+    ['GET', '/api/subjects/nao-e-uuid', undefined],
+    ['PATCH', '/api/subjects/nao-e-uuid', { name: 'X' }],
+    ['DELETE', '/api/subjects/nao-e-uuid', undefined],
+  ] as const)('%s %s retorna 400 sem consultar o banco', async (method, url, payload) => {
+    const app = await buildApp()
+    const res = await app.inject({ method, url, payload })
+
+    expect(res.statusCode).toBe(400)
+    expect(supabaseMock.from).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['corpo vazio', {}],
+    ['nome vazio', { name: '' }],
+    ['nome longo', { name: 'x'.repeat(MAX_LABEL_CHARS + 1) }],
+    ['curso longo', { course: 'x'.repeat(MAX_LABEL_CHARS + 1) }],
+    ['créditos fracionados', { credits: 4.5 }],
+    ['créditos negativos', { credits: -1 }],
+    ['código não textual', { code: { $ne: null } }],
+  ])('PATCH retorna 400 sem consultar o banco: %s', async (_case, payload) => {
+    const app = await buildApp()
+    const res = await app.inject({ method: 'PATCH', url: '/api/subjects/11111111-1111-4111-8111-111111111111', payload })
+
+    expect(res.statusCode).toBe(400)
+    expect(supabaseMock.from).not.toHaveBeenCalled()
+  })
+
+  it('PATCH aceita limpar campos opcionais com null', async () => {
+    supabaseMock.queueResult({ data: { id: '11111111-1111-4111-8111-111111111111', course: null, credits: null }, error: null })
+
+    const app = await buildApp()
+    const res = await app.inject({ method: 'PATCH', url: '/api/subjects/11111111-1111-4111-8111-111111111111', payload: { course: null, credits: null } })
+
+    expect(res.statusCode).toBe(200)
   })
 })

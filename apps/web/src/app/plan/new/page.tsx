@@ -371,6 +371,7 @@ const NewPlanPage = () => {
                       <input
                         id={`meta-${key}`}
                         type={key === 'credits' ? 'number' : 'text'}
+                        {...(key === 'credits' ? { min: 0, max: 100, step: 1 } : { maxLength: MAX_LABEL_CHARS })}
                         value={meta[key]}
                         onChange={e => setMeta(m => ({ ...m, [key]: e.target.value }))}
                         placeholder="Não identificado"
