@@ -43,8 +43,7 @@ vi.mock('../../lib/supabase', () => ({
   supabase: { from: mockFrom },
 }))
 
-vi.mock('pdfjs-dist/legacy/build/pdf.js', () => ({
-  GlobalWorkerOptions: { workerSrc: '' },
+vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({
   OPS: { paintImageXObject: 85, paintImageXObjectRepeat: 88, paintInlineImageXObject: 86, paintImageMaskXObject: 83 },
   getDocument: mockGetDocument,
 }))
@@ -97,8 +96,8 @@ const mockPdfPages = (pages: MockPdfPage[]): void => {
         getTextContent: async () => ({ items: toTextItems(pages[pageNumber - 1].text) }),
         getOperatorList: async () => ({ fnArray: pages[pageNumber - 1].hasImage ? [IMAGE_OPERATOR] : [] }),
       }),
-      destroy: async () => undefined,
     }),
+    destroy: async () => undefined,
   })
 }
 
@@ -322,7 +321,7 @@ describe('parseSubjectFromPdf', () => {
   it('classifica PDF corrompido como PDF_INVALID', async () => {
     // given
     const invalidPdfError = Object.assign(new Error('Invalid PDF structure.'), { name: 'InvalidPDFException' })
-    mockGetDocument.mockReturnValueOnce({ promise: Promise.reject(invalidPdfError) })
+    mockGetDocument.mockReturnValueOnce({ promise: Promise.reject(invalidPdfError), destroy: async () => undefined })
     // when
     const parsing = parseSubjectFromPdf(Buffer.from('nope'))
     // then

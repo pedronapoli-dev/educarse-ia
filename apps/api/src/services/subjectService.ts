@@ -74,15 +74,28 @@ const normalizeArrayFields = (subject: ParsedSubject): ParsedSubject => ({
 
 // ─── Extração de texto ────────────────────────────────────────────────────────
 
-// pdfjs-dist v3 legacy build — CJS/Node.js compatible, handles CIDFont + non-standard encodings.
-import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.js'
-pdfjsLib.GlobalWorkerOptions.workerSrc = ''
+// pdfjs-dist is ESM-only; this CommonJS module loads it with a native dynamic import
+// (kept as-is by `module: node16`). The legacy build targets Node.js and handles
+// CIDFont + non-standard encodings.
+type PdfjsModule = typeof import('pdfjs-dist/legacy/build/pdf.mjs', { with: { 'resolution-mode': 'import' } })
+type PdfLoadingTask = ReturnType<PdfjsModule['getDocument']>
+
+let pdfjsModule: Promise<PdfjsModule> | undefined
+const loadPdfjs = (): Promise<PdfjsModule> => {
+  pdfjsModule ??= import('pdfjs-dist/legacy/build/pdf.mjs')
+  return pdfjsModule
+}
+
+// PDFs often reference the 14 standard fonts without embedding them; pdfjs needs
+// their data for glyph widths, which the line reconstruction relies on.
+const PDFJS_STANDARD_FONTS_DIR =
+  path.join(path.dirname(require.resolve('pdfjs-dist/package.json')), 'standard_fonts') + path.sep
 
 const UNREADABLE_PDF_ERROR_NAMES = new Set(['InvalidPDFException', 'PasswordException', 'MissingPDFException'])
 
-const openPdfDocument = async (buffer: Buffer) => {
+const openPdfDocument = async (loadingTask: PdfLoadingTask) => {
   try {
-    return await pdfjsLib.getDocument({ data: new Uint8Array(buffer) }).promise
+    return await loadingTask.promise
   } catch (error) {
     if (error instanceof Error && UNREADABLE_PDF_ERROR_NAMES.has(error.name)) {
       throw new PdfProcessingError('PDF_INVALID', 'PDF corrompido ou protegido por senha.', { cause: error })
@@ -93,18 +106,21 @@ const openPdfDocument = async (buffer: Buffer) => {
 
 type PdfPageContent = { pageNumber: number; text: string; needsOcr: boolean }
 
-const IMAGE_OPERATORS = new Set<number>([
-  pdfjsLib.OPS.paintImageXObject,
-  pdfjsLib.OPS.paintImageXObjectRepeat,
-  pdfjsLib.OPS.paintInlineImageXObject,
-  pdfjsLib.OPS.paintImageMaskXObject,
+const imageOperators = ({ OPS }: PdfjsModule) => new Set<number>([
+  OPS.paintImageXObject,
+  OPS.paintImageXObjectRepeat,
+  OPS.paintInlineImageXObject,
+  OPS.paintImageMaskXObject,
 ])
 
 // A decisão é por página: apps de scanner gravam uma marca d'água de texto em cada
 // página, o que faria um PDF de fotos parecer digital se o texto fosse somado.
 const readPdfPages = async (buffer: Buffer): Promise<PdfPageContent[]> => {
-  const doc = await openPdfDocument(buffer)
+  const pdfjsLib = await loadPdfjs()
+  const IMAGE_OPERATORS = imageOperators(pdfjsLib)
+  const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer), standardFontDataUrl: PDFJS_STANDARD_FONTS_DIR })
   try {
+    const doc = await openPdfDocument(loadingTask)
     const pages: PdfPageContent[] = []
     for (let pageNumber = 1; pageNumber <= doc.numPages; pageNumber++) {
       const page = await doc.getPage(pageNumber)
@@ -119,7 +135,7 @@ const readPdfPages = async (buffer: Buffer): Promise<PdfPageContent[]> => {
     }
     return pages
   } finally {
-    await doc.destroy()
+    await loadingTask.destroy()
   }
 }
 

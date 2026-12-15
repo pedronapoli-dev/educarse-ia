@@ -19,7 +19,7 @@ vi.hoisted(() => {
   process.env.STRIPE_PRICE_ID_BETA  = 'price_beta'
 })
 
-vi.mock('stripe', async (importOriginal) => (await import('./helpers/fake-stripe')).mockStripeModule(importOriginal))
+vi.mock('stripe', async (importOriginal) => (await import('./helpers/fake-stripe.js')).mockStripeModule(importOriginal))
 
 import { accountRoutes } from '../routes/account'
 import { checkoutRoutes } from '../routes/checkout'

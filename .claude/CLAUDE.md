@@ -75,7 +75,7 @@ See `DEPLOY.md`.
 
 - **CI:** `.github/workflows/ci.yaml` runs on every push to `main` and on every
   PR targeting `main` — `type-check`, `lint`, `test`, `build` across all
-  workspaces (Node 20, matches API Dockerfile).
+  workspaces (Node 24, matches API Dockerfile).
 - **Workflow:** non-trivial changes go through a feature branch + PR. CI runs
   automatically on the PR, and Vercel auto-generates a preview deployment URL
   for it (project already connected to GitHub) — use that preview for

@@ -116,6 +116,35 @@ beforeEach(() => {
 // ── POST /upload ─────────────────────────────────────────────────────────────
 
 describe('POST /api/subjects/upload', () => {
+  // @fastify/busboy < 3.2.1 (GHSA-x8mw-p69m-v3mx): a part header named
+  // `__proto__` made the multipart parser throw instead of reading the part.
+  it.each(['__proto__', 'constructor'])('lê o PDF quando a parte traz um header chamado %s', async (headerName) => {
+    mockParseSubjectFromPdf.mockResolvedValueOnce({ kind: 'single', subject: parsedSubject })
+    mockSaveSubject.mockResolvedValueOnce({ id: 'subject-1', name: 'Cálculo I' })
+
+    const boundary = 'educarseboundary'
+    const payload = [
+      `--${boundary}`,
+      'Content-Disposition: form-data; name="file"; filename="ementa.pdf"',
+      'Content-Type: application/pdf',
+      `${headerName}: x`,
+      '',
+      '%PDF-1.4',
+      `--${boundary}--`,
+      '',
+    ].join('\r\n')
+
+    const app = await buildApp()
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/subjects/upload',
+      headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
+      payload,
+    })
+
+    expect(res.statusCode).toBe(201)
+  })
+
   it('retorna 201 com a ementa salva quando PDF tem 1 disciplina', async () => {
     mockParseSubjectFromPdf.mockResolvedValueOnce({ kind: 'single', subject: parsedSubject })
     mockSaveSubject.mockResolvedValueOnce({ id: 'subject-1', name: 'Cálculo I' })

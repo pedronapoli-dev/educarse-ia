@@ -2,7 +2,7 @@
 // Mantém a ordem do content stream (não ordena por coordenada): em tabelas e
 // páginas com colunas, é ela que deixa cada rótulo ao lado do próprio valor.
 
-import type { TextItem, TextMarkedContent } from 'pdfjs-dist/types/src/display/api'
+import type { TextItem, TextMarkedContent } from 'pdfjs-dist/types/src/display/api.js'
 
 export type PdfTextItem = Pick<TextItem, 'str' | 'transform' | 'width' | 'height'>
 

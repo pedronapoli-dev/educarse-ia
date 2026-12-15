@@ -1,5 +1,5 @@
 # ── Stage 1: Install & build ──────────────────────────────────
-FROM node:20-slim AS builder
+FROM node:24-slim AS builder
 
 WORKDIR /app
 
@@ -18,7 +18,7 @@ RUN npm run build --workspace=packages/types && \
     npm run build --workspace=apps/api
 
 # ── Stage 2: Production image ────────────────────────────────
-FROM node:20-slim AS runner
+FROM node:24-slim AS runner
 
 WORKDIR /app
 ENV NODE_ENV=production

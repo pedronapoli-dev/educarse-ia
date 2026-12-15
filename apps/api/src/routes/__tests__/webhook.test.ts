@@ -37,7 +37,7 @@ vi.mock('../../lib/supabase', () => ({
 }))
 
 vi.mock('stripe', async (importOriginal) =>
-  (await import('../../__tests__/helpers/fake-stripe')).mockStripeModule(importOriginal))
+  (await import('../../__tests__/helpers/fake-stripe.js')).mockStripeModule(importOriginal))
 
 // ── Imports após mock ─────────────────────────────────────────────────────
 
