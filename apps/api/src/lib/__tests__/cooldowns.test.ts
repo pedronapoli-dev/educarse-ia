@@ -3,7 +3,7 @@
  *
  * claimSkillUsage: parâmetros enviados ao RPC claim_skill_usage (24h checkin /
  * 168h recalibrate, escopo por plan_id ou por usuário), tradução da recusa para
- * CooldownResponse e fail open. releaseSkillUsage e runWithSkillUsage: a reserva
+ * CooldownResponse e recusa (fail closed) em erro de DB. releaseSkillUsage e runWithSkillUsage: a reserva
  * só é apagada quando a habilidade falha.
  *
  * A janela de tempo e a atomicidade são decididas no Postgres e testadas em
@@ -87,15 +87,14 @@ describe('claimSkillUsage', () => {
 
     const claim = await claimSkillUsage('u1', 'p1', 'recalibrate')
 
-    expect(claim.cooldown?.message).toMatch(/recalibr/i)
+    expect(claim).toMatchObject({ allowed: false, cooldown: { message: expect.stringMatching(/recalibr/i) } })
   })
 
-  it('falha aberta, sem reserva, quando o banco retorna erro', async () => {
-    mockClaimResult.mockResolvedValueOnce({ data: null, error: { message: 'DB error' } })
+  it('repassa o erro do banco em vez de liberar a habilidade', async () => {
+    const dbError = { message: 'DB error' }
+    mockClaimResult.mockResolvedValueOnce({ data: null, error: dbError })
 
-    const claim = await claimSkillUsage('u1', 'p1', 'checkin')
-
-    expect(claim).toEqual({ allowed: true })
+    await expect(claimSkillUsage('u1', 'p1', 'checkin')).rejects.toBe(dbError)
   })
 })
 
@@ -110,18 +109,12 @@ describe('releaseSkillUsage', () => {
     expect(mockEq).toHaveBeenCalledWith('id', 'usage-1')
     expect(mockEq).toHaveBeenCalledWith('user_id', 'u1')
   })
-
-  it('não faz nada quando não houve reserva', async () => {
-    await releaseSkillUsage('u1', { allowed: true })
-
-    expect(mockFrom).not.toHaveBeenCalled()
-  })
 })
 
 // ── runWithSkillUsage ─────────────────────────────────────────────────────────
 
 describe('runWithSkillUsage', () => {
-  const claim = { allowed: true, usageId: 'usage-1' }
+  const claim = { allowed: true, usageId: 'usage-1' } as const
 
   it('mantém a reserva quando a habilidade termina', async () => {
     const result = await runWithSkillUsage('u1', claim, async () => 'ok')

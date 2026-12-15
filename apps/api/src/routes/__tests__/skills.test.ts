@@ -1,11 +1,11 @@
 /**
  * Integration tests for apps/api/src/routes/skills.ts
  *
- * checkin/recalibrate: testa a ordem de verificação (reserva de cooldown 429 →
+ * checkin/recalibrate: testa a ordem de verificação (conta 401 → reserva de cooldown 429 →
  * limite 402, devolvendo a reserva → execução 200) e os shapes exatos de
  * CooldownResponse / LimitedResponse.
  * diagnose: testa o wiring com checkAndIncrementApiCall (402 + LimitedResponse,
- * 200 com/sem warning de 80%). Mocka supabase, lib/cooldowns, lib/limits e os
+ * 200 com/sem warning de 80%). Mocka lib/cooldowns, lib/limits e os
  * services de diagnose/checkin/recalibrate.
  */
 
@@ -15,31 +15,22 @@ import Fastify, { type FastifyRequest, type FastifyReply } from 'fastify'
 // ── Mocks ──────────────────────────────────────────────────────────────────
 
 const {
-  mockSingle, mockFrom,
   mockClaimSkillUsage, mockReleaseSkillUsage,
-  mockCheckAndIncrementApiCall,
+  mockCheckAndIncrementApiCall, mockGetUserPlan,
   mockRunCheckin, mockRunRecalibration, mockRunDiagnosis,
   mockIsPlanOwnedByUser,
 } = vi.hoisted(() => {
-  const mockSingle = vi.fn()
-  const mockEq     = vi.fn(() => ({ single: mockSingle }))
-  const mockSelect = vi.fn(() => ({ eq: mockEq }))
-  const mockFrom   = vi.fn(() => ({ select: mockSelect }))
   return {
-    mockSingle, mockEq, mockSelect, mockFrom,
     mockClaimSkillUsage:          vi.fn(),
     mockReleaseSkillUsage:        vi.fn(),
     mockCheckAndIncrementApiCall: vi.fn(),
+    mockGetUserPlan:              vi.fn(),
     mockRunCheckin:               vi.fn(),
     mockRunRecalibration:         vi.fn(),
     mockRunDiagnosis:             vi.fn(),
     mockIsPlanOwnedByUser:        vi.fn(),
   }
 })
-
-vi.mock('../../lib/supabase', () => ({
-  supabase: { from: mockFrom },
-}))
 
 vi.mock('../../lib/cooldowns', () => ({
   claimSkillUsage:   mockClaimSkillUsage,
@@ -48,6 +39,7 @@ vi.mock('../../lib/cooldowns', () => ({
 }))
 
 vi.mock('../../lib/limits', () => ({
+  getUserPlan: mockGetUserPlan,
   checkAndIncrementApiCall: mockCheckAndIncrementApiCall,
   runWithApiCallRefund: (_userId: string, run: () => Promise<unknown>) => run(),
 }))
@@ -122,7 +114,7 @@ const DIAGNOSE_BODY = {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  mockSingle.mockResolvedValue({ data: { plan: 'free' }, error: null })
+  mockGetUserPlan.mockResolvedValue('free')
   mockIsPlanOwnedByUser.mockResolvedValue(true)
 })
 
@@ -148,6 +140,18 @@ describe('POST /api/skills/checkin', () => {
 
     expect(res.statusCode).toBe(400)
     expect(mockIsPlanOwnedByUser).not.toHaveBeenCalled()
+  })
+
+  it('retorna 401 sem reservar o cooldown quando a conta não existe mais', async () => {
+    mockGetUserPlan.mockRejectedValueOnce(Object.assign(new Error('Conta não encontrada. Entre novamente.'), { statusCode: 401 }))
+
+    const app = await buildApp()
+    const res = await app.inject({ method: 'POST', url: '/api/skills/checkin', payload: CHECKIN_BODY })
+
+    expect(res.statusCode).toBe(401)
+    expect(mockClaimSkillUsage).not.toHaveBeenCalled()
+    expect(mockCheckAndIncrementApiCall).not.toHaveBeenCalled()
+    expect(mockRunCheckin).not.toHaveBeenCalled()
   })
 
   it('retorna 429 com CooldownResponse quando em cooldown', async () => {

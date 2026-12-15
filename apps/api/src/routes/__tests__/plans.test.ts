@@ -17,7 +17,7 @@ import Fastify, { type FastifyRequest, type FastifyReply } from 'fastify'
 const {
   mockFrom, queueResult,
   mockCheckPlansLimit, mockGenerateAndSavePlan, mockCompleteSession,
-  mockCheckAndIncrementApiCall, mockCountUserPlans, mockRunWithApiCallRefund,
+  mockCheckAndIncrementApiCall, mockGetUserPlan, mockCountUserPlans, mockRunWithApiCallRefund,
 } = vi.hoisted(() => {
   type Result = { data: unknown; error: unknown }
   const queue: Result[] = []
@@ -38,6 +38,7 @@ const {
     mockGenerateAndSavePlan: vi.fn(),
     mockCompleteSession:     vi.fn(),
     mockCheckAndIncrementApiCall: vi.fn(),
+    mockGetUserPlan:              vi.fn(),
     mockCountUserPlans:           vi.fn(),
     mockRunWithApiCallRefund:     vi.fn((_userId: string, run: () => Promise<unknown>) => run()),
   }
@@ -48,6 +49,7 @@ vi.mock('../../lib/supabase', () => ({
 }))
 
 vi.mock('../../lib/limits', () => ({
+  getUserPlan: mockGetUserPlan,
   checkPlansLimit:          mockCheckPlansLimit,
   checkAndIncrementApiCall: mockCheckAndIncrementApiCall,
   countUserPlans:           mockCountUserPlans,
@@ -83,11 +85,11 @@ const VALID_BODY = {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mockGetUserPlan.mockResolvedValue('free')
 })
 
 describe('POST /api/plans', () => {
   it('retorna 402 com LimitedResponse quando o limite de planos foi atingido', async () => {
-    queueResult({ data: { plan: 'free' }, error: null })
     mockCountUserPlans.mockResolvedValueOnce(2)
     mockCheckPlansLimit.mockResolvedValueOnce({
       allowed: false,
@@ -109,7 +111,6 @@ describe('POST /api/plans', () => {
   })
 
   it('retorna 402 sem gerar quando a cota mensal de IA acabou', async () => {
-    queueResult({ data: { plan: 'free' }, error: null })
     mockCountUserPlans.mockResolvedValueOnce(1)
     mockCheckPlansLimit.mockResolvedValueOnce({ allowed: true })
     mockCheckAndIncrementApiCall.mockResolvedValueOnce({
@@ -126,7 +127,6 @@ describe('POST /api/plans', () => {
   })
 
   it('retorna 201 com o plano gerado quando dentro do limite', async () => {
-    queueResult({ data: { plan: 'free' }, error: null })
     mockCountUserPlans.mockResolvedValueOnce(1)
     mockCheckPlansLimit.mockResolvedValueOnce({ allowed: true })
     mockCheckAndIncrementApiCall.mockResolvedValueOnce({ allowed: true })
@@ -144,7 +144,6 @@ describe('POST /api/plans', () => {
   })
 
   it('repassa o aviso de 80% de uso junto com o plano', async () => {
-    queueResult({ data: { plan: 'free' }, error: null })
     mockCountUserPlans.mockResolvedValueOnce(0)
     mockCheckPlansLimit.mockResolvedValueOnce({ allowed: true })
     mockCheckAndIncrementApiCall.mockResolvedValueOnce({
