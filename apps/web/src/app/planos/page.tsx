@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
+import { toast } from 'sonner'
 import {
   Check, Sparkles, Zap, Crown, GraduationCap, ArrowLeft, Loader2,
 } from 'lucide-react'
@@ -111,7 +112,9 @@ const PlanosPage = () => {
     try {
       const { url } = await api.post<{ url: string }>('/api/checkout', { plan })
       window.location.href = url
-    } catch {
+    } catch (err: unknown) {
+      const message = typeof err === 'object' && err !== null && 'error' in err && typeof err.error === 'string' && err.error
+      toast.error(message || 'Não foi possível iniciar o pagamento. Tente novamente.')
       setLoading(null)
     }
   }

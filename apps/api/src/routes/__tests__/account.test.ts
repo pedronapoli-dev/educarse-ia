@@ -1,11 +1,11 @@
 /**
  * Integration tests for DELETE /api/account (apps/api/src/routes/account.ts)
  *
- * Cobre: 204 com cancelamento best-effort de assinaturas Stripe ativas,
- * 204 sem stripe_customer_id (não chama Stripe), 500 se a busca inicial no
- * supabase falha, e 204 mesmo se o cancelamento na Stripe lançar (best-effort,
- * só loga). Mocka supabase com um builder encadeável genérico e o módulo
- * `stripe` (subscriptions.list/cancel).
+ * Cobre: 204 encerrando antes a cobrança na Stripe, 204 sem stripe_customer_id,
+ * 500 se a busca inicial no supabase falha, e 502 sem excluir a conta se a
+ * cobrança não pôde ser encerrada. Mocka supabase com um builder encadeável
+ * genérico e o billingService; as regras de cobrança são testadas em
+ * src/__tests__/billing-integrity.test.ts.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
@@ -15,10 +15,8 @@ import Fastify, { type FastifyRequest, type FastifyReply } from 'fastify'
 
 const {
   mockFrom, mockDeleteUser, queueResult,
-  mockSubscriptionsList, mockSubscriptionsCancel,
+  mockCloseBilling,
 } = vi.hoisted(() => {
-  process.env.STRIPE_SECRET_KEY = 'sk_test_123'
-
   type Result = { data: unknown; error: unknown }
   const queue: Result[] = []
   const next = (): Result => queue.shift() ?? { data: null, error: null }
@@ -35,8 +33,7 @@ const {
     mockFrom:       vi.fn(() => raw),
     mockDeleteUser: vi.fn(),
     queueResult:    (result: Result) => { queue.push(result) },
-    mockSubscriptionsList:   vi.fn(),
-    mockSubscriptionsCancel: vi.fn(),
+    mockCloseBilling: vi.fn(),
   }
 })
 
@@ -44,13 +41,7 @@ vi.mock('../../lib/supabase', () => ({
   supabase: { from: mockFrom, auth: { admin: { deleteUser: mockDeleteUser } } },
 }))
 
-vi.mock('stripe', () => ({
-  default: vi.fn().mockImplementation(function () {
-    return {
-      subscriptions: { list: mockSubscriptionsList, cancel: mockSubscriptionsCancel },
-    }
-  }),
-}))
+vi.mock('../../services/billingService', () => ({ closeBilling: mockCloseBilling }))
 
 // ── Imports após mock ─────────────────────────────────────────────────────
 
@@ -73,21 +64,17 @@ beforeEach(() => {
 })
 
 describe('DELETE /api/account', () => {
-  it('retorna 204, cancela assinaturas Stripe ativas e exclui o usuário', async () => {
+  it('retorna 204, encerra a cobrança e só então exclui o usuário', async () => {
     queueResult({ data: { stripe_customer_id: 'cus_123' }, error: null })
-    mockSubscriptionsList
-      .mockResolvedValueOnce({ data: [{ id: 'sub_1' }] })  // status: active
-      .mockResolvedValueOnce({ data: [] })                 // status: trialing
-    mockSubscriptionsCancel.mockResolvedValueOnce({})
+    mockCloseBilling.mockResolvedValueOnce(undefined)
     mockDeleteUser.mockResolvedValueOnce({ error: null })
 
     const app = await buildApp()
     const res = await app.inject({ method: 'DELETE', url: '/api/account' })
 
     expect(res.statusCode).toBe(204)
-    expect(mockSubscriptionsList).toHaveBeenCalledWith({ customer: 'cus_123', status: 'active' })
-    expect(mockSubscriptionsList).toHaveBeenCalledWith({ customer: 'cus_123', status: 'trialing' })
-    expect(mockSubscriptionsCancel).toHaveBeenCalledWith('sub_1')
+    expect(mockCloseBilling).toHaveBeenCalledWith('cus_123')
+    expect(mockCloseBilling.mock.invocationCallOrder[0]).toBeLessThan(mockDeleteUser.mock.invocationCallOrder[0])
     expect(mockDeleteUser).toHaveBeenCalledWith(TEST_USER_ID)
   })
 
@@ -99,7 +86,7 @@ describe('DELETE /api/account', () => {
     const res = await app.inject({ method: 'DELETE', url: '/api/account' })
 
     expect(res.statusCode).toBe(204)
-    expect(mockSubscriptionsList).not.toHaveBeenCalled()
+    expect(mockCloseBilling).not.toHaveBeenCalled()
     expect(mockDeleteUser).toHaveBeenCalledWith(TEST_USER_ID)
   })
 
@@ -114,15 +101,15 @@ describe('DELETE /api/account', () => {
     expect(mockDeleteUser).not.toHaveBeenCalled()
   })
 
-  it('retorna 204 mesmo se o cancelamento na Stripe lançar (best-effort)', async () => {
+  it('retorna 502 e mantém a conta quando a cobrança não pôde ser encerrada', async () => {
     queueResult({ data: { stripe_customer_id: 'cus_789' }, error: null })
-    mockSubscriptionsList.mockRejectedValueOnce(new Error('Stripe indisponível'))
-    mockDeleteUser.mockResolvedValueOnce({ error: null })
+    mockCloseBilling.mockRejectedValueOnce(new Error('Stripe indisponível'))
 
     const app = await buildApp()
     const res = await app.inject({ method: 'DELETE', url: '/api/account' })
 
-    expect(res.statusCode).toBe(204)
-    expect(mockDeleteUser).toHaveBeenCalledWith(TEST_USER_ID)
+    expect(res.statusCode).toBe(502)
+    expect(res.json().error).toContain('Não foi possível cancelar sua assinatura')
+    expect(mockDeleteUser).not.toHaveBeenCalled()
   })
 })

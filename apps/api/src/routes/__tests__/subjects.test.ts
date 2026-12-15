@@ -15,9 +15,9 @@ import multipart from '@fastify/multipart'
 const {
   supabaseMock,
   mockParseSubjectFromText, mockParseSubjectFromPdf, mockSaveSubject, mockCompleteEmentarioEntries,
-  MockPdfProcessingError,
+  MockPdfProcessingError, mockCheckAndIncrementApiCall, mockRunWithApiCallRefund,
 } = vi.hoisted(() => {
-  type Result = { data: unknown; error: unknown }
+  type Result = { data: unknown; error: unknown; count?: number | null }
   const queue: Result[] = []
   const next = (): Result => queue.shift() ?? { data: null, error: null }
 
@@ -53,11 +53,19 @@ const {
     mockSaveSubject:          vi.fn(),
     mockCompleteEmentarioEntries: vi.fn(),
     MockPdfProcessingError,
+    mockCheckAndIncrementApiCall: vi.fn(),
+    mockRunWithApiCallRefund:     vi.fn((_userId: string, run: () => Promise<unknown>) => run()),
   }
 })
 
 vi.mock('../../lib/supabase', () => ({
   supabase: supabaseMock.supabase,
+}))
+
+vi.mock('../../lib/limits', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../lib/limits')>(),
+  checkAndIncrementApiCall: mockCheckAndIncrementApiCall,
+  runWithApiCallRefund:     mockRunWithApiCallRefund,
 }))
 
 vi.mock('../../services/subjectService', () => ({
@@ -71,6 +79,7 @@ vi.mock('../../services/subjectService', () => ({
 
 // ── Imports após mock ─────────────────────────────────────────────────────
 
+import { MAX_SUBJECT_TEXT_CHARS } from '@educarseia/types'
 import { subjectsRoutes } from '../subjects'
 
 const TEST_USER_ID = 'user-1'
@@ -94,8 +103,14 @@ const ementarioEntries = [
 ]
 const validSourceText = 'DISCIPLINA\nCálculo I\nEMENTA\nLimites, derivadas e integrais de funções reais.'
 
+const quotaExhausted = {
+  allowed: false,
+  limited: { limited: true, upgrade_url: '/planos', usage: { used: 10, max: 10, percent: 100 } },
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
+  mockCheckAndIncrementApiCall.mockResolvedValue({ allowed: true })
 })
 
 // ── POST /upload ─────────────────────────────────────────────────────────────
@@ -118,7 +133,8 @@ describe('POST /api/subjects/upload', () => {
 
   it('retorna a lista de disciplinas e o teto do usuário quando PDF é ementário', async () => {
     mockParseSubjectFromPdf.mockResolvedValueOnce({ kind: 'ementario', entries: ementarioEntries })
-    supabaseMock.queueResult({ data: { plan: 'free', plans_count: 1 }, error: null })
+    supabaseMock.queueResult({ data: { plan: 'free' }, error: null })
+    supabaseMock.queueResult({ data: null, error: null, count: 1 })
 
     const form = new FormData()
     form.append('file', new Blob([Buffer.from('%PDF-1.4')], { type: 'application/pdf' }), 'ementario.pdf')
@@ -130,6 +146,20 @@ describe('POST /api/subjects/upload', () => {
     expect(res.json()).toEqual({ isEmentario: true, entries: ementarioEntries, selection_limit: 1 })
     expect(mockSaveSubject).not.toHaveBeenCalled()
     expect(mockCompleteEmentarioEntries).not.toHaveBeenCalled()
+  })
+
+  it('retorna 402 sem abrir o PDF quando a cota de IA acabou', async () => {
+    mockCheckAndIncrementApiCall.mockResolvedValueOnce(quotaExhausted)
+
+    const form = new FormData()
+    form.append('file', new Blob([Buffer.from('%PDF-1.4')], { type: 'application/pdf' }), 'ementa.pdf')
+
+    const app = await buildApp()
+    const res = await app.inject({ method: 'POST', url: '/api/subjects/upload', payload: form })
+
+    expect(res.statusCode).toBe(402)
+    expect(res.json()).toEqual(quotaExhausted.limited)
+    expect(mockParseSubjectFromPdf).not.toHaveBeenCalled()
   })
 
   it('retorna 400 quando nenhum arquivo é enviado', async () => {
@@ -203,7 +233,8 @@ describe('POST /api/subjects/text', () => {
   it('retorna a lista de disciplinas quando texto é ementário', async () => {
     const text = 'ementário com 2 disciplinas detalhadas '.repeat(3)
     mockParseSubjectFromText.mockResolvedValueOnce({ kind: 'ementario', entries: ementarioEntries })
-    supabaseMock.queueResult({ data: { plan: 'pro', plans_count: 30 }, error: null })
+    supabaseMock.queueResult({ data: { plan: 'pro' }, error: null })
+    supabaseMock.queueResult({ data: null, error: null, count: 30 })
 
     const app = await buildApp()
     const res = await app.inject({ method: 'POST', url: '/api/subjects/text', payload: { text } })
@@ -220,6 +251,24 @@ describe('POST /api/subjects/text', () => {
     expect(res.statusCode).toBe(400)
     expect(mockParseSubjectFromText).not.toHaveBeenCalled()
   })
+
+  it('aceita texto exatamente no tamanho máximo', async () => {
+    mockParseSubjectFromText.mockResolvedValueOnce({ kind: 'single', subject: parsedSubject })
+    mockSaveSubject.mockResolvedValueOnce({ id: 'subject-1', name: 'Cálculo I' })
+
+    const app = await buildApp()
+    const res = await app.inject({ method: 'POST', url: '/api/subjects/text', payload: { text: 'x'.repeat(MAX_SUBJECT_TEXT_CHARS) } })
+
+    expect(res.statusCode).toBe(201)
+  })
+
+  it('retorna 400 sem processar quando o texto passa do tamanho máximo', async () => {
+    const app = await buildApp()
+    const res = await app.inject({ method: 'POST', url: '/api/subjects/text', payload: { text: 'x'.repeat(MAX_SUBJECT_TEXT_CHARS + 1) } })
+
+    expect(res.statusCode).toBe(400)
+    expect(mockParseSubjectFromText).not.toHaveBeenCalled()
+  })
 })
 
 // ── POST /ementario/complete ──────────────────────────────────────────────────
@@ -228,7 +277,8 @@ describe('POST /api/subjects/ementario/complete', () => {
   const completeUrl = '/api/subjects/ementario/complete'
 
   it('completa com IA apenas as disciplinas escolhidas', async () => {
-    supabaseMock.queueResult({ data: { plan: 'pro', plans_count: 3 }, error: null })
+    supabaseMock.queueResult({ data: { plan: 'pro' }, error: null })
+    supabaseMock.queueResult({ data: null, error: null, count: 3 })
     mockCompleteEmentarioEntries.mockResolvedValueOnce([parsedSubject])
 
     const app = await buildApp()
@@ -237,10 +287,13 @@ describe('POST /api/subjects/ementario/complete', () => {
     expect(res.statusCode).toBe(200)
     expect(res.json()).toEqual({ subjects: [parsedSubject] })
     expect(mockCompleteEmentarioEntries).toHaveBeenCalledWith([validSourceText])
+    expect(mockCheckAndIncrementApiCall).toHaveBeenCalledWith(TEST_USER_ID, 'pro', 1)
+    expect(mockRunWithApiCallRefund).toHaveBeenCalledWith(TEST_USER_ID, expect.any(Function), 1)
   })
 
   it('retorna 402 sem chamar a IA quando a escolha excede o saldo de planos', async () => {
-    supabaseMock.queueResult({ data: { plan: 'free', plans_count: 1 }, error: null })
+    supabaseMock.queueResult({ data: { plan: 'free' }, error: null })
+    supabaseMock.queueResult({ data: null, error: null, count: 1 })
     const entries = [{ source_text: validSourceText }, { source_text: validSourceText }]
 
     const app = await buildApp()

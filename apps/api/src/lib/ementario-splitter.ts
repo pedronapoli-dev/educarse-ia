@@ -3,12 +3,11 @@
 
 import { MAX_EMENTARIO_ENTRY_CHARS } from '@educarseia/types'
 import type { EmentarioEntry } from '@educarseia/types'
-import { extractEmentaStructure } from './ementaStructureExtractor'
+import { EMENTA_HEADER_RE, extractEmentaStructure } from './ementaStructureExtractor'
 
 const SUBJECT_START_RE = /^(?:disciplina|componente\s+curricular)(?:\s*:.*|[\s|]+c[óo]digo.*)?$/i
-const SUBJECT_BODY_RE = /^\s*(?:ementa|conteúdo\s*programático)\s*:?\s*$/im
-const EMENTA_HEADER_RE = /^\s*ementa\s*:?\s*$/gim
-const TOPICS_HEADER_RE = /^\s*conteúdo\s*programático\s*:?\s*$/gim
+const SUBJECT_BODY_RE = /^[^\S\n\r\u2028\u2029]*(?:ementa|conteúdo\s*programático)(?:\s*:)?\s*$/im
+const TOPICS_HEADER_RE = /^[^\S\n\r\u2028\u2029]*conteúdo\s*programático(?:\s*:)?\s*$/gim
 const SECTION_LABEL_RE = /^(?:disciplina|componente|ementa|conteúdo|bibliografia|referências?|pré[- ]?requisito|có[- ]?requisito|objetivo|metodologia|avaliação|carga|código)/i
 const NAME_CODE_SUFFIX_RE = /\s+[—–-]\s+[A-Z]{2,5}-?\d{3,6}\b.*$/
 

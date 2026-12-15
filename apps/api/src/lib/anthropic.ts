@@ -1,8 +1,48 @@
 import Anthropic from '@anthropic-ai/sdk'
+import { recordBilledResponse } from './ai-billing'
 import { supabase } from './supabase'
 
 export const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY! })
 export const MODEL = 'claude-sonnet-4-6'
+
+export type AiResponseFailure = 'truncated' | 'refused' | 'unexpected'
+
+const AI_FAILURE_MESSAGES: Record<AiResponseFailure, string> = {
+  truncated:  'A resposta da IA ficou incompleta. Tente novamente.',
+  refused:    'A IA não conseguiu processar este pedido. Revise o conteúdo e tente novamente.',
+  unexpected: 'Resposta inesperada da IA. Tente novamente.',
+}
+
+// Upstream failure: surfaced as 502 so clients can tell it apart from a bug in this API.
+export class AiResponseError extends Error {
+  readonly statusCode = 502
+
+  constructor(readonly failure: AiResponseFailure, readonly stopReason: string | null) {
+    super(AI_FAILURE_MESSAGES[failure])
+    this.name = 'AiResponseError'
+  }
+}
+
+// The installed SDK types predate the `refusal` stop reason, so compare as a plain string.
+const assertUsableStopReason = (label: string, stopReason: string | null): void => {
+  if (stopReason === 'max_tokens') {
+    console.warn(`[AI] ${label} — truncated at max_tokens`)
+    throw new AiResponseError('truncated', stopReason)
+  }
+  if (stopReason === 'refusal') {
+    console.warn(`[AI] ${label} — refused`)
+    throw new AiResponseError('refused', stopReason)
+  }
+}
+
+const extractText = (label: string, message: Anthropic.Message): string => {
+  assertUsableStopReason(label, message.stop_reason)
+  const textBlock = message.content.find(
+    (block): block is Anthropic.TextBlock => block.type === 'text',
+  )
+  if (!textBlock) throw new AiResponseError('unexpected', message.stop_reason)
+  return stripCodeFences(textBlock.text)
+}
 
 export const generateFromPdf = async (
   systemPrompt: string,
@@ -26,9 +66,7 @@ export const generateFromPdf = async (
     { headers: { 'anthropic-beta': 'pdfs-2024-09-25' } }
   )
   logUsage('generateFromPdf', message.usage)
-  const block = message.content[0]
-  if (block.type !== 'text') throw new Error('Resposta inesperada da API')
-  return stripCodeFences(block.text)
+  return extractText('generateFromPdf', message)
 }
 
 export const parseJsonResponse = <T>(response: string, label: string): T => {
@@ -48,9 +86,26 @@ export const generate = async (
     messages: [{ role: 'user', content: userPrompt }],
   })
   logUsage('generate', message.usage)
-  const block = message.content[0]
-  if (block.type !== 'text') throw new Error('Resposta inesperada da API')
-  return stripCodeFences(block.text)
+  return extractText('generate', message)
+}
+
+const runTool = async (
+  block: Anthropic.ToolUseBlock,
+  toolExecutor: (name: string, input: unknown) => Promise<unknown>,
+): Promise<Anthropic.ToolResultBlockParam> => {
+  try {
+    const output = await toolExecutor(block.name, block.input)
+    return { type: 'tool_result', tool_use_id: block.id, content: JSON.stringify(output) }
+  } catch (error: unknown) {
+    // Report the failure to the model instead of aborting the whole generation.
+    console.warn(`[AI] tool ${block.name} failed:`, error)
+    return {
+      type:        'tool_result',
+      tool_use_id: block.id,
+      content:     `Tool ${block.name} failed. Continue with the data provided in the prompt.`,
+      is_error:    true,
+    }
+  }
 }
 
 // Agentic loop with tool_use support.
@@ -68,7 +123,8 @@ export const generateWithTools = async (
     { role: 'user', content: userPrompt },
   ]
 
-  for (let i = 0; i < maxIterations; i++) {
+  for (let iteration = 1; iteration <= maxIterations; iteration++) {
+    const label = `generateWithTools:iter${iteration}`
     const response = await anthropic.messages.create({
       model: MODEL,
       max_tokens: maxTokens,
@@ -76,23 +132,12 @@ export const generateWithTools = async (
       tools,
       messages,
     })
-    logUsage(`generateWithTools:iter${i + 1}`, response.usage)
+    logUsage(label, response.usage)
 
-    if (response.stop_reason === 'end_turn') {
-      const textBlock = response.content.find(b => b.type === 'text')
-      if (!textBlock || textBlock.type !== 'text') throw new Error('Resposta inesperada da API')
-      return stripCodeFences(textBlock.text)
-    }
-
-    if (response.stop_reason !== 'tool_use') break
+    if (response.stop_reason !== 'tool_use') return extractText(label, response)
 
     const toolUseBlocks = response.content.filter((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use')
-    const results = await Promise.all(
-      toolUseBlocks.map(async (block) => {
-        const output = await toolExecutor(block.name, block.input)
-        return { type: 'tool_result' as const, tool_use_id: block.id, content: JSON.stringify(output) }
-      })
-    )
+    const results = await Promise.all(toolUseBlocks.map(block => runTool(block, toolExecutor)))
 
     messages.push({ role: 'assistant', content: response.content })
     messages.push({ role: 'user', content: results })
@@ -102,6 +147,8 @@ export const generateWithTools = async (
 }
 
 const logUsage = (label: string, usage: Anthropic.Usage): void => {
+  recordBilledResponse()
+
   const cost = (usage.input_tokens * 3 + usage.output_tokens * 15) / 1_000_000
   console.info(`[AI] ${label} — in: ${usage.input_tokens} | out: ${usage.output_tokens} | ~$${cost.toFixed(5)}`)
 

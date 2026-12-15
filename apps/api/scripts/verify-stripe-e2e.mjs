@@ -3,10 +3,13 @@
 //
 // Exercises the real pipeline end-to-end against Stripe TEST mode + Supabase:
 //   1. Create a throwaway Supabase auth user and sign in for a real access token
-//   2. POST /api/checkout { plan: 'basic' } against the running API -> expect { url }
-//   3. Create a real Stripe test customer + subscription on the Basic price
+//   2. POST /api/checkout twice against the running API -> expect a single payable session
+//   3. Create a real subscription on the Basic price for the customer the API created
 //   4. Send a signed checkout.session.completed webhook event to /api/webhooks/stripe
-//   5. Verify users.plan flips to 'basic' and stripe_customer_id is persisted
+//   5. Verify users.plan flips to 'basic'
+//   6. POST /api/checkout again -> expect the billing portal (or 502 if it is not
+//      configured in Stripe), never a second checkout
+//   7. DELETE /api/account -> expect the subscription to be canceled with the account
 //
 // All created Stripe + Supabase objects are cleaned up, even on failure.
 //
@@ -81,19 +84,35 @@ try {
     .single()
   step('3/6', 'users row before checkout:', userBefore)
 
-  const checkoutResponse = await fetch(`${apiBaseUrl}/api/checkout`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${accessToken}` },
-    body: JSON.stringify({ plan: 'basic' }),
-  })
-  const checkoutBody = await checkoutResponse.json()
-  step('4/6', `POST /api/checkout -> ${checkoutResponse.status}`, checkoutBody)
-  if (checkoutResponse.status !== 200 || !checkoutBody.url) {
-    throw new Error(`POST /api/checkout did not return a checkout url (status ${checkoutResponse.status})`)
+  const requestCheckout = async (plan) => {
+    const response = await fetch(`${apiBaseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({ plan }),
+    })
+    return { status: response.status, body: await response.json() }
   }
 
-  const stripeCustomer = await stripe.customers.create({ email: testEmail })
-  stripeCustomerId = stripeCustomer.id
+  for (const plan of ['pro', 'basic']) {
+    const { status, body } = await requestCheckout(plan)
+    step('4/6', `POST /api/checkout { plan: '${plan}' } -> ${status}`)
+    if (status !== 200 || !body.url) {
+      throw new Error(`POST /api/checkout did not return a checkout url (status ${status})`)
+    }
+  }
+
+  const { data: userWithCustomer } = await supabaseAdmin
+    .from('users').select('stripe_customer_id').eq('id', testUserId).single()
+  stripeCustomerId = userWithCustomer.stripe_customer_id
+  if (!stripeCustomerId) throw new Error('POST /api/checkout did not persist stripe_customer_id')
+
+  const listOpenSessions = async () =>
+    (await stripe.checkout.sessions.list({ customer: stripeCustomerId, status: 'open' })).data
+  const openSessions = await listOpenSessions()
+  if (openSessions.length !== 1) {
+    throw new Error(`expected 1 open checkout session after two requests, got ${openSessions.length}`)
+  }
+
   // 'pm_card_visa' is a one-time test token; attaching it returns the real pm_... id to reuse below.
   const attachedPaymentMethod = await stripe.paymentMethods.attach('pm_card_visa', { customer: stripeCustomerId })
   await stripe.customers.update(stripeCustomerId, {
@@ -108,7 +127,7 @@ try {
   stripeSubscriptionId = stripeSubscription.id
   step(
     '5/6',
-    'Created Stripe test customer + subscription',
+    'Created Stripe test subscription',
     stripeCustomerId,
     stripeSubscriptionId,
     `(${stripeSubscription.status}, price ${stripeSubscription.items.data[0].price.id})`,
@@ -160,7 +179,24 @@ try {
     throw new Error('stripe_customer_id was not persisted by the webhook handler')
   }
 
-  console.log('\n✅ Stripe E2E pipeline OK: checkout session created, webhook signature verified, plan upgraded to basic')
+  const { status: repeatStatus, body: repeatBody } = await requestCheckout('pro')
+  step('verify', `POST /api/checkout while subscribed -> ${repeatStatus}`, repeatBody)
+  if ((await listOpenSessions()).length !== 0) {
+    throw new Error('a subscribed user was offered a second checkout')
+  }
+
+  const deleteResponse = await fetch(`${apiBaseUrl}/api/account`, {
+    method: 'DELETE',
+    headers: { authorization: `Bearer ${accessToken}` },
+  })
+  const { status: subscriptionStatus } = await stripe.subscriptions.retrieve(stripeSubscriptionId)
+  step('verify', `DELETE /api/account -> ${deleteResponse.status}, subscription ${subscriptionStatus}`)
+  if (deleteResponse.status !== 204 || subscriptionStatus !== 'canceled') {
+    throw new Error('account deletion did not cancel the subscription')
+  }
+  stripeSubscriptionId = undefined
+
+  console.log('\n✅ Stripe E2E pipeline OK: single checkout, webhook upgrade, no double subscription, cancel on account deletion')
 } finally {
   console.log('\n--- cleanup ---')
   if (stripeSubscriptionId) {

@@ -85,7 +85,17 @@ STRIPE_PRICE_ID_PRO=<price_...> (opcional por enquanto)
 YOUTUBE_API_KEY=<key> (opcional, degrada graciosamente)
 ```
 
+**Portal de assinatura (Stripe):** quem já assina é levado ao Customer Portal em vez de abrir um
+segundo checkout. Configure em Stripe → Settings → Billing → Customer portal, nos modos live e
+test. A troca de plano vem **desligada** por padrão: ative-a e inclua os preços oferecidos, senão
+quem já assina só consegue cancelar. Se o portal não abrir, `/api/checkout` responde 502.
+
 **Importante:** Railway define a variável `PORT` automaticamente. Se conflitar, remover o `PORT=3001` manual e deixar o Railway gerenciar.
+
+**Limite de requisições:** a API permite 60 requisições por minuto por cliente, identificado pelo
+header `X-Real-IP`, que o proxy da Railway preenche. Se um proxy ou CDN (ex.: Cloudflare) for colocado
+na frente da API, confira antes se esse header continua trazendo o IP do usuário. A contagem fica na
+memória do processo: com mais de uma réplica, cada uma conta separadamente.
 
 ### 3.4 Domínio customizado
 

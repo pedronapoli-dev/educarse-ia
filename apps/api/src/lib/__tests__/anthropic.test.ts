@@ -32,7 +32,7 @@ vi.mock('../supabase', () => ({
 
 // ── Imports após mock ─────────────────────────────────────────────────────────
 
-import { parseJsonResponse, generate, generateWithTools, generateFromPdf } from '../anthropic'
+import { parseJsonResponse, generate, generateWithTools, generateFromPdf, AiResponseError } from '../anthropic'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -91,6 +91,21 @@ describe('parseJsonResponse', () => {
 // ── generate ──────────────────────────────────────────────────────────────────
 
 describe('generate', () => {
+  it('lança AiResponseError 502 quando a resposta é cortada em max_tokens', async () => {
+    mockCreate.mockResolvedValueOnce(textResponse('{"incompleto": ', 'max_tokens'))
+
+    const failure = await generate('system', 'user').catch((error: unknown) => error)
+
+    expect(failure).toBeInstanceOf(AiResponseError)
+    expect(failure).toMatchObject({ failure: 'truncated', statusCode: 502 })
+  })
+
+  it('lança AiResponseError quando a IA recusa o pedido', async () => {
+    mockCreate.mockResolvedValueOnce(textResponse('', 'refusal'))
+
+    await expect(generate('system', 'user')).rejects.toMatchObject({ failure: 'refused' })
+  })
+
   it('retorna o texto do bloco quando stop_reason é end_turn', async () => {
     // given
     mockCreate.mockResolvedValueOnce(textResponse('{"resultado":"ok"}'))
@@ -127,7 +142,7 @@ describe('generate', () => {
       usage: { input_tokens: 5, output_tokens: 5 },
     })
     // when / then
-    await expect(generate('system', 'user')).rejects.toThrow('Resposta inesperada da API')
+    await expect(generate('system', 'user')).rejects.toThrow('Resposta inesperada da IA')
   })
 
   it('passa maxTokens correto para a API', async () => {
@@ -186,7 +201,7 @@ describe('generateFromPdf', () => {
       usage: { input_tokens: 5, output_tokens: 5 },
     })
     // when / then
-    await expect(generateFromPdf('system', 'user', 'base64')).rejects.toThrow('Resposta inesperada da API')
+    await expect(generateFromPdf('system', 'user', 'base64')).rejects.toThrow('Resposta inesperada da IA')
   })
 
   it('passa maxTokens correto para a API', async () => {
@@ -243,6 +258,30 @@ describe('generateWithTools', () => {
     ).rejects.toThrow('limite de iterações atingido')
   })
 
+  it('lança AiResponseError quando a resposta final é cortada em max_tokens', async () => {
+    mockCreate.mockResolvedValueOnce(textResponse('{"parcial": ', 'max_tokens'))
+
+    await expect(
+      generateWithTools('system', 'user', tools, toolExecutor, 1024)
+    ).rejects.toMatchObject({ failure: 'truncated' })
+  })
+
+  it('devolve a falha da ferramenta ao modelo com is_error e continua', async () => {
+    mockCreate
+      .mockResolvedValueOnce(toolUseResponse('get_plan_context', 'tu_err', {}))
+      .mockResolvedValueOnce(textResponse('{"resultado":"sem dados extras"}'))
+    toolExecutor.mockRejectedValueOnce(new Error('Plan not found: secret-id'))
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+
+    const result = await generateWithTools('system', 'user', tools, toolExecutor, 1024, 3)
+
+    expect(result).toBe('{"resultado":"sem dados extras"}')
+    const secondRequest = mockCreate.mock.calls[1][0] as { messages: { role: string; content: unknown }[] }
+    const toolResults = secondRequest.messages[secondRequest.messages.length - 1].content as { is_error?: boolean; content: string }[]
+    expect(toolResults[0]).toMatchObject({ type: 'tool_result', tool_use_id: 'tu_err', is_error: true })
+    expect(toolResults[0].content).not.toContain('secret-id')
+  })
+
   it('lança erro quando end_turn não contém bloco de texto', async () => {
     // given
     mockCreate.mockResolvedValueOnce({
@@ -253,6 +292,6 @@ describe('generateWithTools', () => {
     // when / then
     await expect(
       generateWithTools('system', 'user', tools, toolExecutor, 1024)
-    ).rejects.toThrow('Resposta inesperada da API')
+    ).rejects.toThrow('Resposta inesperada da IA')
   })
 })

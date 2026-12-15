@@ -17,6 +17,7 @@ import Fastify, { type FastifyRequest, type FastifyReply } from 'fastify'
 const {
   mockFrom, queueResult,
   mockCheckPlansLimit, mockGenerateAndSavePlan, mockCompleteSession,
+  mockCheckAndIncrementApiCall, mockCountUserPlans, mockRunWithApiCallRefund,
 } = vi.hoisted(() => {
   type Result = { data: unknown; error: unknown }
   const queue: Result[] = []
@@ -36,6 +37,9 @@ const {
     mockCheckPlansLimit:     vi.fn(),
     mockGenerateAndSavePlan: vi.fn(),
     mockCompleteSession:     vi.fn(),
+    mockCheckAndIncrementApiCall: vi.fn(),
+    mockCountUserPlans:           vi.fn(),
+    mockRunWithApiCallRefund:     vi.fn((_userId: string, run: () => Promise<unknown>) => run()),
   }
 })
 
@@ -44,7 +48,10 @@ vi.mock('../../lib/supabase', () => ({
 }))
 
 vi.mock('../../lib/limits', () => ({
-  checkPlansLimit: mockCheckPlansLimit,
+  checkPlansLimit:          mockCheckPlansLimit,
+  checkAndIncrementApiCall: mockCheckAndIncrementApiCall,
+  countUserPlans:           mockCountUserPlans,
+  runWithApiCallRefund:     mockRunWithApiCallRefund,
 }))
 
 vi.mock('../../services/planService', () => ({
@@ -80,7 +87,8 @@ beforeEach(() => {
 
 describe('POST /api/plans', () => {
   it('retorna 402 com LimitedResponse quando o limite de planos foi atingido', async () => {
-    queueResult({ data: { plan: 'free', plans_count: 2 }, error: null })
+    queueResult({ data: { plan: 'free' }, error: null })
+    mockCountUserPlans.mockResolvedValueOnce(2)
     mockCheckPlansLimit.mockResolvedValueOnce({
       allowed: false,
       limited: { limited: true, upgrade_url: '/planos', usage: { used: 2, max: 2, percent: 100 } },
@@ -95,12 +103,33 @@ describe('POST /api/plans', () => {
       upgrade_url: '/planos',
       usage: { used: 2, max: 2, percent: 100 },
     })
+    expect(mockCheckPlansLimit).toHaveBeenCalledWith(TEST_USER_ID, 'free', 2)
+    expect(mockCheckAndIncrementApiCall).not.toHaveBeenCalled()
+    expect(mockGenerateAndSavePlan).not.toHaveBeenCalled()
+  })
+
+  it('retorna 402 sem gerar quando a cota mensal de IA acabou', async () => {
+    queueResult({ data: { plan: 'free' }, error: null })
+    mockCountUserPlans.mockResolvedValueOnce(1)
+    mockCheckPlansLimit.mockResolvedValueOnce({ allowed: true })
+    mockCheckAndIncrementApiCall.mockResolvedValueOnce({
+      allowed: false,
+      limited: { limited: true, upgrade_url: '/planos', usage: { used: 10, max: 10, percent: 100 } },
+    })
+
+    const app = await buildApp()
+    const res = await app.inject({ method: 'POST', url: '/api/plans', payload: VALID_BODY })
+
+    expect(res.statusCode).toBe(402)
+    expect(res.json()).toEqual({ limited: true, upgrade_url: '/planos', usage: { used: 10, max: 10, percent: 100 } })
     expect(mockGenerateAndSavePlan).not.toHaveBeenCalled()
   })
 
   it('retorna 201 com o plano gerado quando dentro do limite', async () => {
-    queueResult({ data: { plan: 'free', plans_count: 1 }, error: null })
+    queueResult({ data: { plan: 'free' }, error: null })
+    mockCountUserPlans.mockResolvedValueOnce(1)
     mockCheckPlansLimit.mockResolvedValueOnce({ allowed: true })
+    mockCheckAndIncrementApiCall.mockResolvedValueOnce({ allowed: true })
     mockGenerateAndSavePlan.mockResolvedValueOnce({ id: 'plan-1', title: 'Plano de teste' })
 
     const app = await buildApp()
@@ -111,6 +140,24 @@ describe('POST /api/plans', () => {
     expect(mockGenerateAndSavePlan).toHaveBeenCalledWith(
       expect.objectContaining({ userId: TEST_USER_ID, subjectId: 'subject-1' })
     )
+    expect(mockRunWithApiCallRefund).toHaveBeenCalledWith(TEST_USER_ID, expect.any(Function))
+  })
+
+  it('repassa o aviso de 80% de uso junto com o plano', async () => {
+    queueResult({ data: { plan: 'free' }, error: null })
+    mockCountUserPlans.mockResolvedValueOnce(0)
+    mockCheckPlansLimit.mockResolvedValueOnce({ allowed: true })
+    mockCheckAndIncrementApiCall.mockResolvedValueOnce({
+      allowed: true,
+      warning: { warning: true, usage: { used: 8, max: 10, percent: 80 } },
+    })
+    mockGenerateAndSavePlan.mockResolvedValueOnce({ id: 'plan-1' })
+
+    const app = await buildApp()
+    const res = await app.inject({ method: 'POST', url: '/api/plans', payload: VALID_BODY })
+
+    expect(res.statusCode).toBe(201)
+    expect(res.json()).toEqual({ plan: { id: 'plan-1' }, warning: true, usage: { used: 8, max: 10, percent: 80 } })
   })
 })
 

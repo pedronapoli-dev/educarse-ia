@@ -128,7 +128,6 @@ export async function generateAndSavePlan(input: PlanInput) {
     .select().single()
   if (planError) throw planError
 
-  await supabase.rpc('increment_plans_count', { user_id_param: input.userId })
   return plan
 }
 

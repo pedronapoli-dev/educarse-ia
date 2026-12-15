@@ -1,5 +1,5 @@
 import { FastifyPluginAsync } from 'fastify'
-import Stripe from 'stripe'
+import { BillingPortalError, createSubscriptionUrl } from '../services/billingService'
 
 type PlanKey = 'basic' | 'pro' | 'max' | 'beta'
 
@@ -9,8 +9,6 @@ const PRICE_IDS: Record<PlanKey, string | undefined> = {
   max:   process.env.STRIPE_PRICE_ID_MAX,
   beta:  process.env.STRIPE_PRICE_ID_BETA,
 }
-
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, { apiVersion: '2024-04-10' })
 
 export const checkoutRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.post<{ Body: { plan: PlanKey } }>(
@@ -36,17 +34,16 @@ export const checkoutRoutes: FastifyPluginAsync = async (fastify) => {
 
       const frontendUrl = process.env.FRONTEND_URL ?? 'http://localhost:3000'
 
-      const session = await stripe.checkout.sessions.create({
-        mode:                'subscription',
-        payment_method_types: ['card'],
-        line_items: [{ price: priceId, quantity: 1 }],
-        metadata:   { user_id: userId },
-        success_url: `${frontendUrl}/planos/sucesso?session_id={CHECKOUT_SESSION_ID}`,
-        cancel_url:  `${frontendUrl}/planos`,
-        locale:      'pt-BR',
-      })
-
-      return reply.send({ url: session.url })
+      try {
+        return reply.send({ url: await createSubscriptionUrl(userId, priceId, frontendUrl) })
+      } catch (err) {
+        fastify.log.error({ userId, plan, err }, 'Falha ao iniciar assinatura')
+        return reply.status(502).send({
+          error: err instanceof BillingPortalError
+            ? 'Você já tem uma assinatura, mas não conseguimos abrir a página para gerenciá-la. Tente novamente ou contate o suporte.'
+            : 'Não foi possível iniciar o pagamento. Tente novamente.',
+        })
+      }
     },
   )
 }

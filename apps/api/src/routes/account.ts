@@ -1,9 +1,7 @@
 import { FastifyPluginAsync } from 'fastify'
-import Stripe from 'stripe'
 import { supabase } from '../lib/supabase'
 import { getUserId } from '../plugins/auth'
-
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, { apiVersion: '2024-04-10' })
+import { closeBilling } from '../services/billingService'
 
 export const accountRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.delete('/account', { preHandler: [fastify.authenticate] }, async (request, reply) => {
@@ -13,14 +11,13 @@ export const accountRoutes: FastifyPluginAsync = async (fastify) => {
       .from('users').select('stripe_customer_id').eq('id', userId).single()
     if (fetchErr) return reply.status(500).send({ error: 'Erro ao buscar dados da conta.' })
 
-    if (user?.stripe_customer_id) {
+    // Excluir a conta com a assinatura viva deixaria uma cobrança que o aluno não consegue mais cancelar
+    if (user.stripe_customer_id) {
       try {
-        for (const status of ['active', 'trialing'] as const) {
-          const subs = await stripe.subscriptions.list({ customer: user.stripe_customer_id, status })
-          await Promise.all(subs.data.map(s => stripe.subscriptions.cancel(s.id)))
-        }
+        await closeBilling(user.stripe_customer_id)
       } catch (err) {
         fastify.log.error({ userId, stripeCustomerId: user.stripe_customer_id, err }, 'Falha ao cancelar assinatura Stripe ao excluir conta')
+        return reply.status(502).send({ error: 'Não foi possível cancelar sua assinatura, então a conta não foi excluída. Tente novamente em alguns minutos.' })
       }
     }
 

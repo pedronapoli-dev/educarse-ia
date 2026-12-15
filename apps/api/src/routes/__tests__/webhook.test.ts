@@ -5,6 +5,9 @@
  * + constructEvent, ambos crypto puro e sem rede) registrando o plugin fastify-raw-body
  * exatamente como em server.ts. Sem esse plugin, request.rawBody fica vazio e toda
  * assinatura é rejeitada como inválida — então estes testes validam o fix de ponta a ponta.
+ *
+ * O plano gravado vem das assinaturas que existem na Stripe (aqui, em memória), não do
+ * conteúdo do evento. Cenários com banco real: src/__tests__/billing-integrity.test.ts.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
@@ -14,7 +17,7 @@ import Stripe from 'stripe'
 
 // ── Mocks ──────────────────────────────────────────────────────────────────
 
-const { mockEq, mockUpdate, mockFrom } = vi.hoisted(() => {
+const { mockSelect, mockEq, mockUpdate, mockFrom } = vi.hoisted(() => {
   process.env.STRIPE_SECRET_KEY     = 'sk_test_123'
   process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test_secret'
   process.env.STRIPE_PRICE_ID_BASIC = 'price_basic'
@@ -22,18 +25,23 @@ const { mockEq, mockUpdate, mockFrom } = vi.hoisted(() => {
   process.env.STRIPE_PRICE_ID_MAX   = 'price_max'
   process.env.STRIPE_PRICE_ID_BETA  = 'price_beta'
 
-  const mockEq     = vi.fn().mockResolvedValue({ error: null })
+  const mockSelect = vi.fn()
+  const mockEq     = vi.fn(() => ({ select: mockSelect }))
   const mockUpdate = vi.fn(() => ({ eq: mockEq }))
   const mockFrom   = vi.fn(() => ({ update: mockUpdate }))
-  return { mockEq, mockUpdate, mockFrom }
+  return { mockSelect, mockEq, mockUpdate, mockFrom }
 })
 
 vi.mock('../../lib/supabase', () => ({
   supabase: { from: mockFrom },
 }))
 
+vi.mock('stripe', async (importOriginal) =>
+  (await import('../../__tests__/helpers/fake-stripe')).mockStripeModule(importOriginal))
+
 // ── Imports após mock ─────────────────────────────────────────────────────
 
+import { fakeStripe } from '../../__tests__/helpers/fake-stripe'
 import { webhookRoutes } from '../webhook'
 
 const WEBHOOK_SECRET = process.env.STRIPE_WEBHOOK_SECRET!
@@ -71,36 +79,50 @@ const postWebhook = (app: Awaited<ReturnType<typeof buildApp>>, payload: string,
 
 beforeEach(() => {
   vi.clearAllMocks()
-  mockEq.mockResolvedValue({ error: null })
+  fakeStripe.reset()
+  mockSelect.mockResolvedValue({ data: [{ id: 'user-1' }], error: null })
 })
 
 describe('POST /api/webhooks/stripe', () => {
-  it('checkout.session.completed sem subscription atualiza o plano para pro (fallback)', async () => {
-    const event = {
-      id: 'evt_1',
-      object: 'event',
-      type: 'checkout.session.completed',
-      data: {
-        object: {
-          id: 'cs_test_1',
-          object: 'checkout.session',
-          customer: 'cus_123',
-          subscription: null,
-          metadata: { user_id: 'user-1' },
-        },
-      },
-    }
-    const payload = JSON.stringify(event)
+  it.each(['basic', 'pro', 'max', 'beta'] as const)(
+    'checkout.session.completed grava o plano %s e vincula o cliente ao usuário',
+    async (plan) => {
+      const customer = fakeStripe.addCustomer()
+      fakeStripe.addSubscription(customer, `price_${plan}`)
+      const payload = JSON.stringify({
+        id: 'evt_1',
+        object: 'event',
+        type: 'checkout.session.completed',
+        data: { object: { id: 'cs_test_1', object: 'checkout.session', customer, metadata: { user_id: 'user-1' } } },
+      })
 
-    const app = await buildApp()
-    const res = await postWebhook(app, payload, sign(payload))
+      const app = await buildApp()
+      const res = await postWebhook(app, payload, sign(payload))
 
-    expect(res.statusCode).toBe(200)
-    expect(res.json()).toEqual({ received: true })
-    expect(mockFrom).toHaveBeenCalledWith('users')
-    expect(mockUpdate).toHaveBeenCalledWith({ plan: 'pro', stripe_customer_id: 'cus_123' })
-    expect(mockEq).toHaveBeenCalledWith('id', 'user-1')
-  })
+      expect(res.statusCode).toBe(200)
+      expect(res.json()).toEqual({ received: true })
+      expect(mockFrom).toHaveBeenCalledWith('users')
+      expect(mockUpdate).toHaveBeenCalledWith({ plan, stripe_customer_id: customer })
+      expect(mockEq).toHaveBeenCalledWith('id', 'user-1')
+    },
+  )
+
+  it.each(['checkout.session.completed', 'customer.subscription.updated', 'customer.subscription.deleted'])(
+    '%s retorna 500 quando o banco falha, para a Stripe reenviar',
+    async (type) => {
+      mockSelect.mockResolvedValue({ data: null, error: { message: 'erro de conexão' } })
+      const customer = fakeStripe.addCustomer()
+      const payload = JSON.stringify({
+        id: 'evt_db', object: 'event', type, data: { object: { customer, metadata: { user_id: 'user-1' } } },
+      })
+
+      const app = await buildApp()
+      const res = await postWebhook(app, payload, sign(payload))
+
+      expect(res.statusCode).toBe(500)
+      expect(res.json()).toEqual({ error: 'Erro ao processar evento.' })
+    },
+  )
 
   it('checkout.session.completed sem metadata.user_id não atualiza o banco', async () => {
     const event = {
@@ -128,6 +150,8 @@ describe('POST /api/webhooks/stripe', () => {
   })
 
   it('customer.subscription.updated mapeia o price id para o tier correto', async () => {
+    const customer = fakeStripe.addCustomer()
+    fakeStripe.addSubscription(customer, 'price_basic')
     const event = {
       id: 'evt_3',
       object: 'event',
@@ -136,8 +160,7 @@ describe('POST /api/webhooks/stripe', () => {
         object: {
           id: 'sub_test_1',
           object: 'subscription',
-          customer: 'cus_789',
-          items: { object: 'list', data: [{ price: { id: process.env.STRIPE_PRICE_ID_BASIC } }] },
+          customer,
         },
       },
     }
@@ -149,10 +172,11 @@ describe('POST /api/webhooks/stripe', () => {
     expect(res.statusCode).toBe(200)
     expect(res.json()).toEqual({ received: true })
     expect(mockUpdate).toHaveBeenCalledWith({ plan: 'basic' })
-    expect(mockEq).toHaveBeenCalledWith('stripe_customer_id', 'cus_789')
+    expect(mockEq).toHaveBeenCalledWith('stripe_customer_id', customer)
   })
 
   it('customer.subscription.deleted reverte o usuário para o tier free', async () => {
+    const customer = fakeStripe.addCustomer()
     const event = {
       id: 'evt_4',
       object: 'event',
@@ -161,7 +185,7 @@ describe('POST /api/webhooks/stripe', () => {
         object: {
           id: 'sub_test_2',
           object: 'subscription',
-          customer: 'cus_999',
+          customer,
         },
       },
     }
@@ -173,7 +197,7 @@ describe('POST /api/webhooks/stripe', () => {
     expect(res.statusCode).toBe(200)
     expect(res.json()).toEqual({ received: true })
     expect(mockUpdate).toHaveBeenCalledWith({ plan: 'free' })
-    expect(mockEq).toHaveBeenCalledWith('stripe_customer_id', 'cus_999')
+    expect(mockEq).toHaveBeenCalledWith('stripe_customer_id', customer)
   })
 
   it('rejeita assinatura inválida com 400', async () => {

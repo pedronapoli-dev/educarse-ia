@@ -97,8 +97,8 @@ senha / `/auth/` vazio, sem páginas legais/exclusão de conta) foram fechados.
   inválido ou expirado" se ausente — senão formulário de nova senha via
   `updateUser`).
 - **Exclusão de conta**: `DELETE /api/account` (`routes/account.ts`) cancela
-  assinaturas Stripe ativas/trialing (log + segue em caso de erro) e chama
-  `supabase.auth.admin.deleteUser` (cascade remove tudo). `accountApi.delete()`
+  todas as assinaturas Stripe que ainda podem cobrar (se falhar, responde 502 e
+  mantém a conta) e chama `supabase.auth.admin.deleteUser` (cascade remove tudo). `accountApi.delete()`
   no client.
 - **`/conta`**: página de perfil/plano/uso + `DeleteAccountModal` (confirma
   digitando "EXCLUIR"). Link no `Navbar` (ícone `Settings`).
@@ -357,9 +357,8 @@ Mocks: `../../lib/supabase` (`supabase.from(...).select().eq().single()` +
 (padrão `plans.test.ts`, `request.user = { sub: TEST_USER_ID }`).
 
 - [ ] Sem `stripe_customer_id`: pula chamadas ao Stripe, chama `deleteUser(userId)`, retorna 204
-- [ ] Com `stripe_customer_id` e assinatura `active`: `subscriptions.list({status:'active'})` retorna 1 sub → `subscriptions.cancel(sub.id)` chamado; `deleteUser` chamado; 204
-- [ ] Com `stripe_customer_id` mas sem assinaturas `active`/`trialing`: `list` retorna vazio para os dois status, nenhum `cancel` chamado, `deleteUser` chamado, 204
-- [ ] Falha do Stripe não bloqueia exclusão: `subscriptions.list`/`cancel` rejeita → erro logado (`fastify.log.error`), `deleteUser` ainda é chamado, 204
+- [x] Com `stripe_customer_id`: cobrança encerrada (`closeBilling`) antes de `deleteUser`; 204
+- [x] Falha do Stripe bloqueia a exclusão: erro logado, `deleteUser` não é chamado, 502 (cenários completos em `src/__tests__/billing-integrity.test.ts`)
 - [ ] Erro ao buscar usuário (`select().single()` retorna `error`): 500 `{ error: 'Erro ao buscar dados da conta.' }`, `deleteUser` não chamado
 - [ ] `deleteUser` retorna `error`: 500 `{ error: 'Erro ao excluir conta.' }`
 
