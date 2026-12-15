@@ -5,12 +5,13 @@ import { getUserId } from '../plugins/auth'
 import { generateAndSaveExercises, answerExercise } from '../services/exerciseService'
 import { checkAndIncrementApiCall, getUserPlan, runWithApiCallRefund } from '../lib/limits'
 import { isPlanOwnedByUser } from '../lib/plan-ownership'
+import { LABEL_SCHEMA, REQUIRED_LABEL_SCHEMA } from '../lib/request-schemas'
 
 export const exercisesRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.post<{ Body: { plan_id: string; topic: string; subject_name: string; course?: string; count?: number; bloom_level?: string; plan_phase?: string } }>('/generate', {
     preHandler: [fastify.authenticate],
     schema: { body: { type: 'object', required: ['plan_id', 'topic', 'subject_name'],
-      properties: { plan_id: { type: 'string', format: 'uuid' }, topic: { type: 'string' }, subject_name: { type: 'string' }, course: { type: 'string' },
+      properties: { plan_id: { type: 'string', format: 'uuid' }, topic: REQUIRED_LABEL_SCHEMA, subject_name: REQUIRED_LABEL_SCHEMA, course: LABEL_SCHEMA,
         count: { type: 'integer', minimum: 1, maximum: 5 },
         bloom_level: { type: 'string', enum: ['lembrar', 'entender', 'aplicar', 'analisar', 'avaliar', 'criar'] },
         plan_phase: { type: 'string', enum: ['inicial', 'intermediaria', 'final'] } } } },

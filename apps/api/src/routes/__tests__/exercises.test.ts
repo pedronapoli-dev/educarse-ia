@@ -64,6 +64,7 @@ vi.mock('../../services/exerciseService', () => ({
 // ── Imports após mock ─────────────────────────────────────────────────────
 
 import { exercisesRoutes } from '../exercises'
+import { MAX_LABEL_CHARS } from '@educarseia/types'
 
 const TEST_USER_ID = 'user-1'
 
@@ -90,6 +91,22 @@ beforeEach(() => {
 })
 
 describe('POST /api/exercises/generate', () => {
+  const longLabel = 'x'.repeat(MAX_LABEL_CHARS + 1)
+
+  it.each([
+    ['tópico longo', { topic: longLabel }],
+    ['tópico vazio', { topic: '' }],
+    ['disciplina longa', { subject_name: longLabel }],
+    ['curso longo', { course: longLabel }],
+  ])('retorna 400 sem gastar IA: %s', async (_case, override) => {
+    const app = await buildApp()
+    const res = await app.inject({ method: 'POST', url: '/api/exercises/generate', payload: { ...VALID_BODY, ...override } })
+
+    expect(res.statusCode).toBe(400)
+    expect(mockCheckAndIncrementApiCall).not.toHaveBeenCalled()
+    expect(mockGenerateAndSaveExercises).not.toHaveBeenCalled()
+  })
+
   it('retorna 404 sem gastar cota quando o plano não pertence ao usuário', async () => {
     mockIsPlanOwnedByUser.mockResolvedValueOnce(false)
 

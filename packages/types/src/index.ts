@@ -105,6 +105,22 @@ export interface ParsedSubject {
 /** Tamanho máximo do texto colado na criação de uma ementa (cerca de 70 páginas, cabe um ementário). */
 export const MAX_SUBJECT_TEXT_CHARS = 200_000
 
+// ─── Limites de entrada ──────────────────────────────────────────────────────
+// Todo texto enviado pelo cliente que chega a um prompt tem teto: sem ele, uma
+// requisição de 1 MB vira uma chamada de IA cara.
+
+/** Rótulo de uma linha: tópico, nome de disciplina, curso, bloqueio anterior. */
+export const MAX_LABEL_CHARS = 300
+
+/** Texto livre do aluno: contexto de aplicação, dificuldades, critério de domínio. */
+export const MAX_FREE_TEXT_CHARS = 2_000
+
+/** Tópicos numa requisição. Um plano tem até 12 semanas × 7 dias de sessões. */
+export const MAX_TOPICS_PER_REQUEST = 100
+
+/** Bloqueios anteriores informados no perfil do aluno. */
+export const MAX_PREVIOUS_BLOCKS = 20
+
 // ─── Ementário (documento com várias disciplinas) ────────────────────────────
 
 /** Teto de disciplinas de um ementário processadas pela IA em um único plano de estudos. */
@@ -187,7 +203,8 @@ export interface CreatePlanInput {
 
 // ── Student diagnostic types ──────────────────────────────────────────────────
 
-export type LearningFormat = 'videos' | 'leitura' | 'exercicios' | 'projetos' | 'flashcards' | 'podcasts'
+export const LEARNING_FORMATS = ['videos', 'leitura', 'exercicios', 'projetos', 'flashcards', 'podcasts'] as const
+export type LearningFormat = typeof LEARNING_FORMATS[number]
 
 export interface StudentProfile {
   prior_knowledge_level:    number            // 0–10 self-assessment

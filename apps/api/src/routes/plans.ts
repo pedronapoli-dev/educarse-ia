@@ -6,6 +6,9 @@ import {
   PlanLimitReachedError, buildPlansLimited, checkAndIncrementApiCall, checkPlansLimit, countUserPlans, getUserPlan, runWithApiCallRefund,
 } from '../lib/limits'
 import { PLAN_LIMITS } from '@educarseia/types'
+import {
+  FREE_TEXT_SCHEMA, LABEL_SCHEMA, LEARNING_FORMATS_SCHEMA, PREVIOUS_BLOCKS_SCHEMA, WEEKLY_HOURS_SCHEMA,
+} from '../lib/request-schemas'
 
 export const plansRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.post<{
@@ -33,15 +36,15 @@ export const plansRoutes: FastifyPluginAsync = async (fastify) => {
         hours_per_day:   { type: 'number', minimum: 0.5, maximum: 12 },
         days_per_week:   { type: 'integer', minimum: 1, maximum: 7 },
         exam_date:       { type: 'string', format: 'date' },
-        course:          { type: 'string' },
+        course:          LABEL_SCHEMA,
         enable_sm2:      { type: 'boolean' },
         enable_youtube:  { type: 'boolean' },
         student_profile: { type: 'object', properties: {
           prior_knowledge_level:  { type: 'number', minimum: 0, maximum: 10 },
-          learning_formats:       { type: 'array', items: { type: 'string' } },
-          previous_blocks:        { type: 'array', items: { type: 'string' } },
-          application_context:    { type: 'string' },
-          weekly_hours_available: { type: 'number' },
+          learning_formats:       LEARNING_FORMATS_SCHEMA,
+          previous_blocks:        PREVIOUS_BLOCKS_SCHEMA,
+          application_context:    FREE_TEXT_SCHEMA,
+          weekly_hours_available: WEEKLY_HOURS_SCHEMA,
         } },
       } } },
   }, async (request, reply) => {

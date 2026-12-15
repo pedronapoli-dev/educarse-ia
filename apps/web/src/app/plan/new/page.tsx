@@ -7,6 +7,7 @@ import { Upload, FileText, Loader2, ChevronRight, AlertCircle, Check, Sparkles }
 import { ApiLimitError, subjectsApi, plansApi } from '@/lib/api'
 import { EmentarioSubjectPicker } from '@/components/EmentarioSubjectPicker'
 import { LimitReachedBlock } from '@/components/LimitReachedBlock'
+import { MAX_FREE_TEXT_CHARS, MAX_LABEL_CHARS } from '@/types'
 import type { Subject, EmentarioEntry, LimitedResponse, NewPlanStep, LearningFormat, StudentProfile } from '@/types'
 
 const extractApiError = (err: unknown, fallback: string): string => {
@@ -499,6 +500,7 @@ const NewPlanPage = () => {
                 id="app-context"
                 rows={2}
                 value={applicationContext}
+                maxLength={MAX_FREE_TEXT_CHARS}
                 onChange={e => setApplicationContext(e.target.value)}
                 placeholder="Seu objetivo real com esse componente..."
                 className="mt-1.5"
@@ -517,6 +519,7 @@ const NewPlanPage = () => {
                 id="prev-blocks"
                 type="text"
                 value={previousBlocks}
+                maxLength={MAX_LABEL_CHARS}
                 onChange={e => setPreviousBlocks(e.target.value)}
                 placeholder="Nenhum"
               />

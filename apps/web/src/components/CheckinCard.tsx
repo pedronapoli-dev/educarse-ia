@@ -8,6 +8,7 @@ import { useAsyncAction } from '@/hooks/useAsyncAction'
 import { LimitReachedBlock } from '@/components/LimitReachedBlock'
 import { CooldownNotice } from '@/components/CooldownNotice'
 import { cn } from '@/lib/utils'
+import { MAX_FREE_TEXT_CHARS } from '@/types'
 import type { Plan, PlanCheckin, ScheduleWeek } from '@/types'
 
 interface Props {
@@ -159,6 +160,7 @@ const CheckinForm = ({
           id="checkin-difficulties"
           rows={2}
           value={difficulties}
+          maxLength={MAX_FREE_TEXT_CHARS}
           onChange={e => setDifficulties(e.target.value)}
           placeholder="Ex: Nao entendi bem derivadas parciais..."
           className="mt-1.5"
