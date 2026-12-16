@@ -106,12 +106,17 @@ export const plansRoutes: FastifyPluginAsync = async (fastify) => {
     preHandler: [fastify.authenticate],
     schema: {
       params: ID_PARAMS_SCHEMA,
-      body: { type: 'object', required: ['week', 'day'], properties: { week: { type: 'integer' }, day: { type: 'integer' }, duration_actual: { type: 'integer' } } },
+      body: { type: 'object', required: ['week', 'day'], properties: {
+        week: { type: 'integer', minimum: 1 },
+        day: { type: 'integer', minimum: 1 },
+        duration_actual: { type: 'integer', minimum: 0 },
+      } },
     },
   }, async (request, reply) => {
     const userId = getUserId(request)
-    const completed = await completeSession(userId, request.params.id, request.body.week, request.body.day, request.body.duration_actual)
-    if (!completed) return reply.status(404).send({ error: 'Plano não encontrado.' })
+    const outcome = await completeSession(userId, request.params.id, request.body.week, request.body.day, request.body.duration_actual)
+    if (outcome === 'plan_not_found') return reply.status(404).send({ error: 'Plano não encontrado.' })
+    if (outcome === 'session_not_found') return reply.status(404).send({ error: 'Sessão não encontrada no cronograma.' })
     return { ok: true }
   })
 

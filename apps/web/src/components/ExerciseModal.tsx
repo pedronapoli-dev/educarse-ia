@@ -138,14 +138,27 @@ export const ExerciseModal = ({ planId, subjectName, day, progress = 0, onClose 
 }
 
 const ExerciseCard = ({ exercise, index }: { exercise: Exercise; index: number }) => {
-  const [selected, setSelected] = useState<string | null>(exercise.user_answer ?? null)
+  const [selected, setSelected]       = useState<string | null>(exercise.user_answer ?? null)
+  const [submitting, setSubmitting]   = useState<string | null>(null)
+  const [answerError, setAnswerError] = useState<string | null>(null)
 
   const revealed = selected !== null
 
+  // The answer is revealed only once it is saved: revealing it first and failing
+  // would show the correct option while the attempt is lost, and a retry after
+  // that is no longer a real attempt.
   const handleAnswer = async (key: string) => {
-    if (revealed) return
-    setSelected(key)
-    try { await exercisesApi.answer(exercise.id, key) } catch (err) { console.error('[exercise:answer]', err) }
+    if (revealed || submitting) return
+    setSubmitting(key)
+    setAnswerError(null)
+    try {
+      await exercisesApi.answer(exercise.id, key)
+      setSelected(key)
+    } catch {
+      setAnswerError('Não foi possível salvar sua resposta. Tente novamente.')
+    } finally {
+      setSubmitting(null)
+    }
   }
 
   const [hintOpen, setHintOpen] = useState(false)
@@ -184,7 +197,7 @@ const ExerciseCard = ({ exercise, index }: { exercise: Exercise; index: number }
           {exercise.options.map(opt => {
             const isCorrect  = revealed && opt.key === exercise.answer
             const isWrong    = revealed && opt.key === selected && opt.key !== exercise.answer
-            const isSelected = !revealed && opt.key === selected
+            const isSelected = !revealed && opt.key === submitting
 
             let cls = 'border-border bg-surface text-text hover:border-primary/30 hover:bg-primary-soft/40 cursor-pointer'
             if (isCorrect)  cls = 'border-success/40 bg-success-soft text-on-success-soft cursor-default'
@@ -196,16 +209,24 @@ const ExerciseCard = ({ exercise, index }: { exercise: Exercise; index: number }
               <button
                 key={opt.key}
                 onClick={() => handleAnswer(opt.key)}
-                disabled={revealed}
+                disabled={revealed || submitting !== null}
+                aria-busy={isSelected}
                 className={`flex w-full items-center gap-3 rounded-md border px-4 py-3 text-left text-sm transition-all ${cls}`}
               >
                 <span className="w-5 flex-shrink-0 text-xs font-bold">{opt.key.toUpperCase()}</span>
                 <span className="flex-1 leading-snug">{opt.text}</span>
                 {isCorrect && <CheckCircle2 size={16} className="flex-shrink-0 text-success" />}
                 {isWrong   && <XCircle     size={16} className="flex-shrink-0 text-danger"  />}
+                {isSelected && <Loader2    size={16} className="flex-shrink-0 animate-spin text-primary" />}
               </button>
             )
           })}
+          {answerError && (
+            <p role="alert" className="flex items-center gap-2 rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-sm text-on-danger-soft">
+              <AlertCircle size={16} className="flex-shrink-0" />
+              {answerError}
+            </p>
+          )}
         </div>
       ) : (
         <p className="text-sm italic text-text-muted">
