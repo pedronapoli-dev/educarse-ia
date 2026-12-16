@@ -8,6 +8,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import Fastify, { type FastifyInstance } from 'fastify'
+import { errorHandlerPlugin } from '../error-handler'
 import { rateLimitPlugin } from '../rate-limit'
 
 const REQUESTS_PER_MINUTE = 60
@@ -20,6 +21,7 @@ let app: FastifyInstance
 
 const buildApp = async () => {
   app = Fastify()
+  await app.register(errorHandlerPlugin)
   await app.register(rateLimitPlugin)
   app.get('/ping', async () => ({ ok: true }))
   await app.ready()
@@ -75,7 +77,7 @@ describe('behind the Railway edge', () => {
     const response = await ping(PROXY_NODE, { 'x-real-ip': CLIENT })
     expect(response.statusCode).toBe(429)
     expect(response.headers['retry-after']).toBeDefined()
-    expect(response.json().error).toMatch(/^Muitas requisições/)
+    expect(response.json()).toEqual({ error: expect.stringMatching(/^Muitas requisições/) })
     // `cooldown` would make the frontend show the skill cooldown notice instead
     expect(response.json()).not.toHaveProperty('cooldown')
   })

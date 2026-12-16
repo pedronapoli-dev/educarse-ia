@@ -14,6 +14,7 @@ import { accountRoutes }   from './routes/account'
 import { authPlugin }      from './plugins/auth'
 import { supabaseJwtPlugin } from './plugins/supabase-jwt'
 import { rateLimitPlugin } from './plugins/rate-limit'
+import { errorHandlerPlugin } from './plugins/error-handler'
 import { readPriceIds }    from './lib/price-ids'
 
 const server = Fastify({
@@ -34,6 +35,9 @@ const requireEnv = (name: string): string => {
 async function bootstrap() {
   // Sem todos os Price IDs, o checkout venderia e o webhook liberaria o plano errado
   readPriceIds()
+
+  // Toda falha sai como { error: string } em pt-BR
+  await server.register(errorHandlerPlugin)
 
   await server.register(cors, {
     origin: process.env.FRONTEND_URL ?? 'http://localhost:3000',

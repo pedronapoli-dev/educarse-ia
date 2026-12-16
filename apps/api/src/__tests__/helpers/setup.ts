@@ -1,5 +1,6 @@
 import Fastify, { type FastifyInstance, type FastifyRequest, type FastifyReply } from 'fastify'
 import multipart from '@fastify/multipart'
+import { errorHandlerPlugin } from '../../plugins/error-handler'
 
 // Garante que a augmentação de tipo `FastifyInstance.authenticate` seja reconhecida pelo TS
 import type {} from '../../plugins/auth'
@@ -10,6 +11,7 @@ export async function buildTestApp(
 ): Promise<FastifyInstance> {
   const app = Fastify({ logger: false })
 
+  await app.register(errorHandlerPlugin)
   await app.register(multipart, { limits: { fileSize: 10 * 1024 * 1024 } })
 
   // Substitui JWT por um decorator que injeta o userId de teste diretamente

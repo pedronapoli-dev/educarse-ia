@@ -2,6 +2,7 @@ import { isIP } from 'node:net'
 import fp from 'fastify-plugin'
 import rateLimit from '@fastify/rate-limit'
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify'
+import { PublicError } from '../lib/public-error'
 
 // Railway sets this variable in every deployment. Elsewhere there is no edge
 // overwriting X-Real-IP, so a client could forge it.
@@ -23,10 +24,11 @@ const rateLimitPluginFn: FastifyPluginAsync = async (fastify) => {
     max: 60,
     timeWindow: '1 minute',
     keyGenerator: getClientAddress,
-    errorResponseBuilder: (_request, context) => ({
-      statusCode: context.statusCode,
-      error: 'Muitas requisições em pouco tempo. Aguarde um minuto e tente de novo.',
-    }),
+    // Lançado pelo plugin e respondido pelo error handler como { error }
+    errorResponseBuilder: (_request, context) => new PublicError(
+      context.statusCode,
+      'Muitas requisições em pouco tempo. Aguarde um minuto e tente de novo.',
+    ),
   })
 }
 
