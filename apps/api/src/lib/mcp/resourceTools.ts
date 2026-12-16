@@ -6,6 +6,8 @@
 import type Anthropic from '@anthropic-ai/sdk'
 
 const YOUTUBE_API_BASE = 'https://www.googleapis.com/youtube/v3/search'
+/** Plan generation waits on this lookup, so it gives up quickly. */
+export const YOUTUBE_TIMEOUT_MS = 5_000
 
 // ── YouTube API response types ────────────────────────────────────────────────
 
@@ -59,16 +61,30 @@ export async function searchYoutubeEducation(input: { query: string; max_results
     key:           apiKey,
   })
 
-  const res = await fetch(`${YOUTUBE_API_BASE}?${params}`)
-  if (!res.ok) return []
+  // The video is optional context: any failure degrades to no link instead of failing the plan.
+  let data: YouTubeSearchResponse
+  try {
+    const res = await fetch(`${YOUTUBE_API_BASE}?${params}`, { signal: AbortSignal.timeout(YOUTUBE_TIMEOUT_MS) })
+    if (!res.ok) {
+      console.warn(`[YouTube] search failed with status ${res.status}`)
+      return []
+    }
+    data = await res.json() as YouTubeSearchResponse
+  } catch (error) {
+    console.warn('[YouTube] search unavailable:', error)
+    return []
+  }
 
-  const data = await res.json() as YouTubeSearchResponse
-  return (data.items ?? []).map((item: YouTubeSearchItem) => ({
-    title:         item.snippet?.title ?? '',
-    channel:       item.snippet?.channelTitle ?? '',
-    url:           `https://www.youtube.com/watch?v=${item.id?.videoId}`,
-    duration_hint: 'ver no YouTube',
-  }))
+  return (data.items ?? []).flatMap((item: YouTubeSearchItem) => {
+    const videoId = item.id?.videoId
+    if (!videoId) return []
+    return [{
+      title:         item.snippet?.title ?? '',
+      channel:       item.snippet?.channelTitle ?? '',
+      url:           `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`,
+      duration_hint: 'ver no YouTube',
+    }]
+  })
 }
 
 // ── Executor dispatcher ───────────────────────────────────────────────────────

@@ -79,6 +79,7 @@ vi.mock('../../services/subjectService', () => ({
   completeEmentarioEntries: mockCompleteEmentarioEntries,
   PdfProcessingError:   MockPdfProcessingError,
   MAX_OCR_PAGES:        20,
+  MAX_PDF_PAGES:        200,
 }))
 
 // ── Imports após mock ─────────────────────────────────────────────────────
@@ -224,6 +225,8 @@ describe('POST /api/subjects/upload', () => {
     ['PDF_INVALID', 422, 'corrompido ou protegido'],
     ['PDF_OCR_TOO_LONG', 422, 'até 20 páginas'],
     ['PDF_OCR_FAILED', 503, 'Tente novamente'],
+    ['PDF_TOO_LONG', 413, 'até 200 páginas'],
+    ['PDF_OCR_BUSY', 503, 'alguns minutos'],
     ['PDF_EMENTARIO_UNRECOGNIZED', 422, 'separar as disciplinas'],
   ])('traduz %s para status %i com mensagem acionável', async (code, status, messageExcerpt) => {
     // given
@@ -244,6 +247,19 @@ describe('POST /api/subjects/upload', () => {
     expect(body.message).toContain(messageExcerpt)
     expect(body.hint).toContain('Inserir texto')
     expect(mockSaveSubject).not.toHaveBeenCalled()
+  })
+
+  it('pede para tentar de novo mais tarde quando o OCR está lotado', async () => {
+    // given
+    mockParseSubjectFromPdf.mockRejectedValueOnce(new MockPdfProcessingError('PDF_OCR_BUSY'))
+    const form = new FormData()
+    form.append('file', new Blob([Buffer.from('%PDF-1.4')], { type: 'application/pdf' }), 'scanned.pdf')
+    // when
+    const app = await buildApp()
+    const res = await app.inject({ method: 'POST', url: '/api/subjects/upload', payload: form })
+    // then
+    expect(res.statusCode).toBe(503)
+    expect(res.headers['retry-after']).toBe('60')
   })
 })
 
