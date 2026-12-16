@@ -6,6 +6,9 @@ import {
   PlanLimitReachedError, buildPlansLimited, checkAndIncrementApiCall, checkPlansLimit, countUserPlans, getUserPlan, runWithApiCallRefund,
 } from '../lib/limits'
 import { PLAN_LIMITS } from '@educarseia/types'
+import {
+  FREE_TEXT_SCHEMA, ID_PARAMS_SCHEMA, LABEL_SCHEMA, LEARNING_FORMATS_SCHEMA, PREVIOUS_BLOCKS_SCHEMA, UUID_SCHEMA, WEEKLY_HOURS_SCHEMA,
+} from '../lib/request-schemas'
 
 export const plansRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.post<{
@@ -29,19 +32,19 @@ export const plansRoutes: FastifyPluginAsync = async (fastify) => {
     preHandler: [fastify.authenticate],
     schema: { body: { type: 'object', required: ['subject_id', 'hours_per_day', 'days_per_week'],
       properties: {
-        subject_id:      { type: 'string' },
+        subject_id:      UUID_SCHEMA,
         hours_per_day:   { type: 'number', minimum: 0.5, maximum: 12 },
         days_per_week:   { type: 'integer', minimum: 1, maximum: 7 },
         exam_date:       { type: 'string', format: 'date' },
-        course:          { type: 'string' },
+        course:          LABEL_SCHEMA,
         enable_sm2:      { type: 'boolean' },
         enable_youtube:  { type: 'boolean' },
         student_profile: { type: 'object', properties: {
           prior_knowledge_level:  { type: 'number', minimum: 0, maximum: 10 },
-          learning_formats:       { type: 'array', items: { type: 'string' } },
-          previous_blocks:        { type: 'array', items: { type: 'string' } },
-          application_context:    { type: 'string' },
-          weekly_hours_available: { type: 'number' },
+          learning_formats:       LEARNING_FORMATS_SCHEMA,
+          previous_blocks:        PREVIOUS_BLOCKS_SCHEMA,
+          application_context:    FREE_TEXT_SCHEMA,
+          weekly_hours_available: WEEKLY_HOURS_SCHEMA,
         } },
       } } },
   }, async (request, reply) => {
@@ -88,7 +91,10 @@ export const plansRoutes: FastifyPluginAsync = async (fastify) => {
     return { plans: data }
   })
 
-  fastify.get<{ Params: { id: string } }>('/:id', { preHandler: [fastify.authenticate] }, async (request, reply) => {
+  fastify.get<{ Params: { id: string } }>('/:id', {
+    preHandler: [fastify.authenticate],
+    schema: { params: ID_PARAMS_SCHEMA },
+  }, async (request, reply) => {
     const userId = getUserId(request)
     const { data, error } = await supabase.from('plans').select('*, subjects ( * )')
       .eq('id', request.params.id).eq('user_id', userId).single()
@@ -99,7 +105,7 @@ export const plansRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.patch<{ Params: { id: string }; Body: { week: number; day: number; duration_actual?: number } }>('/:id/session', {
     preHandler: [fastify.authenticate],
     schema: {
-      params: { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } },
+      params: ID_PARAMS_SCHEMA,
       body: { type: 'object', required: ['week', 'day'], properties: { week: { type: 'integer' }, day: { type: 'integer' }, duration_actual: { type: 'integer' } } },
     },
   }, async (request, reply) => {
@@ -109,7 +115,10 @@ export const plansRoutes: FastifyPluginAsync = async (fastify) => {
     return { ok: true }
   })
 
-  fastify.delete<{ Params: { id: string } }>('/:id', { preHandler: [fastify.authenticate] }, async (request, reply) => {
+  fastify.delete<{ Params: { id: string } }>('/:id', {
+    preHandler: [fastify.authenticate],
+    schema: { params: ID_PARAMS_SCHEMA },
+  }, async (request, reply) => {
     const userId = getUserId(request)
     const { error } = await supabase.from('plans').delete().eq('id', request.params.id).eq('user_id', userId)
     if (error) throw error

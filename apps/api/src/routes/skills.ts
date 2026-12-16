@@ -6,6 +6,9 @@ import { getUserId }        from '../plugins/auth'
 import { checkAndIncrementApiCall, getUserPlan, runWithApiCallRefund } from '../lib/limits'
 import { claimSkillUsage, releaseSkillUsage, runWithSkillUsage } from '../lib/cooldowns'
 import { isPlanOwnedByUser } from '../lib/plan-ownership'
+import {
+  FREE_TEXT_SCHEMA, LABEL_SCHEMA, LEARNING_FORMATS_SCHEMA, PREVIOUS_BLOCKS_SCHEMA, REQUIRED_LABEL_SCHEMA, TOPIC_LIST_SCHEMA,
+} from '../lib/request-schemas'
 
 const MAX_TOPICS_FOR_PLAN = 30   // caps output tokens in generate-plan
 
@@ -32,14 +35,14 @@ export const skillsRoutes: FastifyPluginAsync = async (fastify) => {
         type: 'object',
         required: ['subject_name', 'topics', 'prior_knowledge_level', 'learning_formats', 'application_context', 'weekly_hours'],
         properties: {
-          subject_name:           { type: 'string' },
-          topics:                 { type: 'array', items: { type: 'string' }, maxItems: MAX_TOPICS_FOR_PLAN },
+          subject_name:           REQUIRED_LABEL_SCHEMA,
+          topics:                 { ...TOPIC_LIST_SCHEMA, maxItems: MAX_TOPICS_FOR_PLAN },
           prior_knowledge_level:  { type: 'number', minimum: 0, maximum: 10 },
-          learning_formats:       { type: 'array', items: { type: 'string' } },
-          previous_blocks:        { type: 'array', items: { type: 'string' } },
-          application_context:    { type: 'string' },
+          learning_formats:       LEARNING_FORMATS_SCHEMA,
+          previous_blocks:        PREVIOUS_BLOCKS_SCHEMA,
+          application_context:    FREE_TEXT_SCHEMA,
           weekly_hours:           { type: 'number', minimum: 1, maximum: 168 },
-          exam_date:              { type: 'string' },
+          exam_date:              { type: 'string', format: 'date' },
         },
       },
     },
@@ -86,20 +89,21 @@ export const skillsRoutes: FastifyPluginAsync = async (fastify) => {
         properties: {
           plan_id:                  { type: 'string', format: 'uuid' },
           week:                     { type: 'integer', minimum: 1 },
-          topics_covered:           { type: 'array', items: { type: 'string' } },
+          topics_covered:           TOPIC_LIST_SCHEMA,
           mastery_criteria_results: {
             type: 'array',
+            maxItems: TOPIC_LIST_SCHEMA.maxItems,
             items: {
               type: 'object',
               required: ['topic', 'achieved'],
-              properties: { topic: { type: 'string' }, achieved: { type: 'boolean' }, notes: { type: 'string' } },
+              properties: { topic: LABEL_SCHEMA, achieved: { type: 'boolean' }, notes: FREE_TEXT_SCHEMA },
             },
           },
           spaced_reviews_done:     { type: 'boolean' },
-          difficulties:            { type: 'string' },
+          difficulties:            FREE_TEXT_SCHEMA,
           hours_studied_this_week: { type: 'number', minimum: 0 },
           hours_planned_this_week: { type: 'number', minimum: 0 },
-          application_context:     { type: 'string' },
+          application_context:     FREE_TEXT_SCHEMA,
         },
       },
     },
@@ -158,13 +162,13 @@ export const skillsRoutes: FastifyPluginAsync = async (fastify) => {
         required: ['blocked_topic', 'block_type', 'weeks_current', 'weeks_remaining', 'topics_remaining', 'topics_done', 'application_context', 'current_scaffolding'],
         properties: {
           plan_id:             { type: 'string', format: 'uuid' },
-          blocked_topic:       { type: 'string' },
+          blocked_topic:       REQUIRED_LABEL_SCHEMA,
           block_type:          { type: 'string', enum: ['compreensão', 'ritmo-baixo', 'ritmo-alto', 'motivação'] },
           weeks_current:       { type: 'integer', minimum: 1 },
           weeks_remaining:     { type: 'integer', minimum: 0 },
-          topics_remaining:    { type: 'array', items: { type: 'string' } },
-          topics_done:         { type: 'array', items: { type: 'string' } },
-          application_context: { type: 'string' },
+          topics_remaining:    TOPIC_LIST_SCHEMA,
+          topics_done:         TOPIC_LIST_SCHEMA,
+          application_context: FREE_TEXT_SCHEMA,
           current_scaffolding: { type: 'string', enum: ['alto', 'medio', 'baixo'] },
         },
       },

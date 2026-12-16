@@ -1,5 +1,5 @@
 import { createClient } from './supabase'
-import type { Plan, Subject, ParsedSubject, EmentarioEntry, Exercise, CreatePlanInput, PlanCheckin, RecalibrateResult, LimitedResponse, CooldownResponse } from '@/types'
+import type { Plan, Subject, EmentarioEntry, Exercise, CreatePlanInput, PlanCheckin, RecalibrateResult, LimitedResponse, CooldownResponse } from '@/types'
 
 export type SubjectParseResult =
   | { subject: Subject; isEmentario?: never }
@@ -69,11 +69,11 @@ export const subjectsApi = {
     return res.json() as Promise<SubjectParseResult>
   },
   fromText: (text: string)  => request<SubjectParseResult>('POST', '/api/subjects/text', { text }),
-  completeEmentario: (entries: EmentarioEntry[]) =>
-    request<{ subjects: ParsedSubject[] }>('POST', '/api/subjects/ementario/complete', {
+  completeEmentario: (entries: EmentarioEntry[], sourceType: 'pdf' | 'text') =>
+    request<{ subjects: Subject[] }>('POST', '/api/subjects/ementario/complete', {
+      source_type: sourceType,
       entries: entries.map(entry => ({ source_text: entry.source_text })),
     }),
-  batch:    (subjects: ParsedSubject[]) => request<{ subjects: Subject[] }>('POST', '/api/subjects/batch', { subjects }),
   list:     ()              => request<{ subjects: Subject[] }>('GET', '/api/subjects'),
   get:      (id: string)    => request<{ subject: Subject }>('GET', `/api/subjects/${id}`),
   patch:    (id: string, body: Partial<Pick<Subject, 'name' | 'code' | 'course' | 'university' | 'credits'>>) =>

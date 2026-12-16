@@ -29,7 +29,7 @@ import { extractEmentaStructure } from '../lib/ementaStructureExtractor'
 import { hasRepeatedSubjectHeaders, splitEmentario } from '../lib/ementario-splitter'
 import { prepareImageForOcr } from '../lib/ocr-image'
 import { isPdfTextItem, reconstructPageText } from '../lib/pdf-text-layout'
-import type { EmentarioEntry, ParsedSubject, PartialParsedSubject } from '@educarseia/types'
+import type { EmentarioEntry, ParsedSubject, PartialParsedSubject, SubjectSourceType } from '@educarseia/types'
 
 const execFileAsync = promisify(execFile)
 
@@ -268,31 +268,47 @@ export const parseSubjectFromText = async (rawText: string): Promise<SubjectPars
 
 // ─── Persistência ─────────────────────────────────────────────────────────────
 
+const toSubjectRow = (userId: string, parsed: ParsedSubject, rawText: string, sourceType: SubjectSourceType) => ({
+  user_id:        userId,
+  name:           parsed.name,
+  code:           parsed.code           ?? null,
+  course:         parsed.course         ?? null,
+  university:     parsed.university     ?? null,
+  credits:        parsed.credits        ?? null,
+  workload_hours: parsed.workload_hours  ?? null,
+  description:    parsed.description    ?? '',
+  topics:         parsed.topics         ?? [],
+  bibliography:   parsed.bibliography   ?? [],
+  prerequisites:  parsed.prerequisites  ?? [],
+  raw_text:       rawText,
+  source_type:    sourceType,
+})
+
 export const saveSubject = async (
   userId: string,
   parsed: ParsedSubject,
   rawText: string,
-  sourceType: 'pdf' | 'text' | 'manual' = 'pdf'
+  sourceType: SubjectSourceType = 'pdf'
 ) => {
   const { data, error } = await supabase
     .from('subjects')
-    .insert({
-      user_id:        userId,
-      name:           parsed.name,
-      code:           parsed.code           ?? null,
-      course:         parsed.course         ?? null,
-      university:     parsed.university     ?? null,
-      credits:        parsed.credits        ?? null,
-      workload_hours: parsed.workload_hours  ?? null,
-      description:    parsed.description    ?? '',
-      topics:         parsed.topics         ?? [],
-      bibliography:   parsed.bibliography   ?? [],
-      prerequisites:  parsed.prerequisites  ?? [],
-      raw_text:       rawText,
-      source_type:    sourceType,
-    })
+    .insert(toSubjectRow(userId, parsed, rawText, sourceType))
     .select()
     .single()
+  if (error) throw error
+  return data
+}
+
+/** Salva as disciplinas de um ementário num único insert: ou todas entram, ou nenhuma. */
+export const saveSubjects = async (
+  userId: string,
+  subjects: Array<{ parsed: ParsedSubject; rawText: string }>,
+  sourceType: SubjectSourceType,
+) => {
+  const { data, error } = await supabase
+    .from('subjects')
+    .insert(subjects.map(({ parsed, rawText }) => toSubjectRow(userId, parsed, rawText, sourceType)))
+    .select()
   if (error) throw error
   return data
 }

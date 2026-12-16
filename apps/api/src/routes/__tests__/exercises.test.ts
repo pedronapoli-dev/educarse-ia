@@ -64,6 +64,7 @@ vi.mock('../../services/exerciseService', () => ({
 // ── Imports após mock ─────────────────────────────────────────────────────
 
 import { exercisesRoutes } from '../exercises'
+import { MAX_LABEL_CHARS } from '@educarseia/types'
 
 const TEST_USER_ID = 'user-1'
 
@@ -90,6 +91,22 @@ beforeEach(() => {
 })
 
 describe('POST /api/exercises/generate', () => {
+  const longLabel = 'x'.repeat(MAX_LABEL_CHARS + 1)
+
+  it.each([
+    ['tópico longo', { topic: longLabel }],
+    ['tópico vazio', { topic: '' }],
+    ['disciplina longa', { subject_name: longLabel }],
+    ['curso longo', { course: longLabel }],
+  ])('retorna 400 sem gastar IA: %s', async (_case, override) => {
+    const app = await buildApp()
+    const res = await app.inject({ method: 'POST', url: '/api/exercises/generate', payload: { ...VALID_BODY, ...override } })
+
+    expect(res.statusCode).toBe(400)
+    expect(mockCheckAndIncrementApiCall).not.toHaveBeenCalled()
+    expect(mockGenerateAndSaveExercises).not.toHaveBeenCalled()
+  })
+
   it('retorna 404 sem gastar cota quando o plano não pertence ao usuário', async () => {
     mockIsPlanOwnedByUser.mockResolvedValueOnce(false)
 
@@ -155,7 +172,7 @@ describe('GET /api/exercises', () => {
     queueResult({ data: [{ id: 'ex-1', topic: 'Derivadas' }], error: null })
 
     const app = await buildApp()
-    const res = await app.inject({ method: 'GET', url: '/api/exercises?plan_id=plan-1' })
+    const res = await app.inject({ method: 'GET', url: '/api/exercises?plan_id=11111111-1111-4111-8111-111111111111' })
 
     expect(res.statusCode).toBe(200)
     expect(res.json()).toEqual({ exercises: [{ id: 'ex-1', topic: 'Derivadas' }] })
@@ -167,7 +184,7 @@ describe('GET /api/exercises', () => {
     const res = await app.inject({ method: 'GET', url: '/api/exercises' })
 
     expect(res.statusCode).toBe(400)
-    expect(res.json()).toEqual({ error: 'plan_id obrigatório' })
+    expect(res.json().message).toContain('plan_id')
   })
 })
 
@@ -176,18 +193,18 @@ describe('PATCH /api/exercises/:id/answer', () => {
     mockAnswerExercise.mockResolvedValueOnce({ answer: 'b', explanation: 'Porque a derivada de x² é 2x.' })
 
     const app = await buildApp()
-    const res = await app.inject({ method: 'PATCH', url: '/api/exercises/ex-1/answer', payload: { answer: 'b' } })
+    const res = await app.inject({ method: 'PATCH', url: '/api/exercises/11111111-1111-4111-8111-111111111111/answer', payload: { answer: 'b' } })
 
     expect(res.statusCode).toBe(200)
     expect(res.json()).toEqual({ correct: true, answer: 'b', explanation: 'Porque a derivada de x² é 2x.' })
-    expect(mockAnswerExercise).toHaveBeenCalledWith(TEST_USER_ID, 'ex-1', 'b')
+    expect(mockAnswerExercise).toHaveBeenCalledWith(TEST_USER_ID, '11111111-1111-4111-8111-111111111111', 'b')
   })
 
   it('retorna correct:false quando a resposta enviada difere do gabarito', async () => {
     mockAnswerExercise.mockResolvedValueOnce({ answer: 'b', explanation: 'Porque a derivada de x² é 2x.' })
 
     const app = await buildApp()
-    const res = await app.inject({ method: 'PATCH', url: '/api/exercises/ex-1/answer', payload: { answer: 'c' } })
+    const res = await app.inject({ method: 'PATCH', url: '/api/exercises/11111111-1111-4111-8111-111111111111/answer', payload: { answer: 'c' } })
 
     expect(res.statusCode).toBe(200)
     expect(res.json()).toEqual({ correct: false, answer: 'b', explanation: 'Porque a derivada de x² é 2x.' })
@@ -195,7 +212,27 @@ describe('PATCH /api/exercises/:id/answer', () => {
 
   it('retorna 400 quando answer está fora do enum a|b|c|d', async () => {
     const app = await buildApp()
-    const res = await app.inject({ method: 'PATCH', url: '/api/exercises/ex-1/answer', payload: { answer: 'z' } })
+    const res = await app.inject({ method: 'PATCH', url: '/api/exercises/11111111-1111-4111-8111-111111111111/answer', payload: { answer: 'z' } })
+
+    expect(res.statusCode).toBe(400)
+    expect(mockAnswerExercise).not.toHaveBeenCalled()
+  })
+})
+
+// ── Validação de ids ──────────────────────────────────────────────────────────
+
+describe('validação de ids dos exercícios', () => {
+  it('GET retorna 400 sem consultar o banco quando plan_id não é um UUID', async () => {
+    const app = await buildApp()
+    const res = await app.inject({ method: 'GET', url: '/api/exercises?plan_id=nao-e-uuid' })
+
+    expect(res.statusCode).toBe(400)
+    expect(mockFrom).not.toHaveBeenCalled()
+  })
+
+  it('PATCH answer retorna 400 sem consultar o banco quando o id não é um UUID', async () => {
+    const app = await buildApp()
+    const res = await app.inject({ method: 'PATCH', url: '/api/exercises/nao-e-uuid/answer', payload: { answer: 'a' } })
 
     expect(res.statusCode).toBe(400)
     expect(mockAnswerExercise).not.toHaveBeenCalled()

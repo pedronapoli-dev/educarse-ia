@@ -65,6 +65,7 @@ import {
   parseSubjectFromPdf,
   PdfProcessingError,
   saveSubject,
+  saveSubjects,
   ScannedPdfError,
 } from '../subjectService'
 import type { SubjectParseOutcome } from '../subjectService'
@@ -479,5 +480,32 @@ describe('saveSubject', () => {
     mockChain.single = vi.fn(() => Promise.resolve({ data: null, error: { message: 'DB error' } }))
     // when / then
     await expect(saveSubject('u1', parsedSubject, 'texto')).rejects.toMatchObject({ message: 'DB error' })
+  })
+})
+
+describe('saveSubjects', () => {
+  it('insere todas as ementas num único insert, cada uma com seu texto de origem', async () => {
+    // given
+    const savedRows = [{ ...baseSubject, name: 'Cálculo I' }, { ...baseSubject, name: 'Álgebra Linear' }]
+    mockChain.then = vi.fn((onFulfilled: (value: unknown) => unknown) => Promise.resolve({ data: savedRows, error: null }).then(onFulfilled))
+    // when
+    const result = await saveSubjects('u1', [
+      { parsed: parsedSubject, rawText: 'trecho 1' },
+      { parsed: parsedSubject2, rawText: 'trecho 2' },
+    ], 'text')
+    // then
+    expect(mockChain.insert).toHaveBeenCalledTimes(1)
+    expect(mockChain.insert).toHaveBeenCalledWith([
+      expect.objectContaining({ user_id: 'u1', name: 'Cálculo I', raw_text: 'trecho 1', source_type: 'text' }),
+      expect.objectContaining({ user_id: 'u1', name: 'Álgebra Linear', raw_text: 'trecho 2', source_type: 'text' }),
+    ])
+    expect(result).toEqual(savedRows)
+  })
+
+  it('lança erro quando o insert no banco falha', async () => {
+    // given
+    mockChain.then = vi.fn((onFulfilled: (value: unknown) => unknown) => Promise.resolve({ data: null, error: { message: 'DB error' } }).then(onFulfilled))
+    // when / then
+    await expect(saveSubjects('u1', [{ parsed: parsedSubject, rawText: 'trecho' }], 'pdf')).rejects.toMatchObject({ message: 'DB error' })
   })
 })
