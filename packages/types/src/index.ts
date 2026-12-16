@@ -141,12 +141,20 @@ export interface EmentarioEntry {
 // ── Pedagogical progression types ────────────────────────────────────────────
 
 // Scaffolding level: support intensity that should DECREASE over plan duration
-export type ScaffoldingLevel = 'alto' | 'medio' | 'baixo'
+// The arrays are the runtime source for checking the model's output (apps/api/src/lib/ai-output.ts).
+export const SCAFFOLDING_LEVELS = ['alto', 'medio', 'baixo'] as const
+export type ScaffoldingLevel = typeof SCAFFOLDING_LEVELS[number]
 
-export type SessionType = 'teoria' | 'exercicio' | 'revisao'
-export type Priority    = 'alta'   | 'media'     | 'baixa'
+export const SESSION_TYPES = ['teoria', 'exercicio', 'revisao'] as const
+export type SessionType = typeof SESSION_TYPES[number]
+
+export const PRIORITIES = ['alta', 'media', 'baixa'] as const
+export type Priority = typeof PRIORITIES[number]
+
 export type PlanStatus  = 'active' | 'completed' | 'archived'
-export type BloomLevel  = 'lembrar' | 'entender' | 'aplicar' | 'analisar' | 'avaliar' | 'criar'
+
+export const BLOOM_LEVELS = ['lembrar', 'entender', 'aplicar', 'analisar', 'avaliar', 'criar'] as const
+export type BloomLevel = typeof BLOOM_LEVELS[number]
 
 export interface ScheduleDay {
   day:                number
@@ -267,8 +275,12 @@ export interface RecalibrateResult {
 
 // ── Exercise types ────────────────────────────────────────────────────────────
 
-export type ExerciseType   = 'conceitual' | 'aplicacao' | 'analise' | 'metacognitiva'
-export type ExerciseOption = { key: 'a' | 'b' | 'c' | 'd'; text: string }
+export const EXERCISE_TYPES = ['conceitual', 'aplicacao', 'analise', 'metacognitiva'] as const
+export type ExerciseType = typeof EXERCISE_TYPES[number]
+
+export const EXERCISE_OPTION_KEYS = ['a', 'b', 'c', 'd'] as const
+export type ExerciseOptionKey = typeof EXERCISE_OPTION_KEYS[number]
+export type ExerciseOption = { key: ExerciseOptionKey; text: string }
 
 export interface Exercise {
   id:               string

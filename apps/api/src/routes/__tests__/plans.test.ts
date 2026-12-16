@@ -48,7 +48,8 @@ vi.mock('../../lib/supabase', () => ({
   supabase: { from: mockFrom },
 }))
 
-vi.mock('../../lib/limits', () => ({
+vi.mock('../../lib/limits', async (importOriginal) => ({
+  PlanLimitReachedError: (await importOriginal<typeof import('../../lib/limits')>()).PlanLimitReachedError,
   getUserPlan: mockGetUserPlan,
   checkPlansLimit:          mockCheckPlansLimit,
   checkAndIncrementApiCall: mockCheckAndIncrementApiCall,
@@ -64,6 +65,7 @@ vi.mock('../../services/planService', () => ({
 // ── Imports após mock ─────────────────────────────────────────────────────
 
 import { plansRoutes } from '../plans'
+import { AiResponseError } from '../../lib/ai-response-error'
 import { MAX_FREE_TEXT_CHARS, MAX_LABEL_CHARS, MAX_PREVIOUS_BLOCKS } from '@educarseia/types'
 
 const TEST_USER_ID = 'user-1'
@@ -180,6 +182,18 @@ describe('POST /api/plans', () => {
 
     expect(res.statusCode).toBe(201)
     expect(res.json()).toEqual({ plan: { id: 'plan-1' }, warning: true, usage: { used: 8, max: 10, percent: 80 } })
+  })
+
+  it('retorna 502 quando a IA devolve um plano fora do formato', async () => {
+    mockCountUserPlans.mockResolvedValueOnce(0)
+    mockCheckPlansLimit.mockResolvedValueOnce({ allowed: true })
+    mockCheckAndIncrementApiCall.mockResolvedValueOnce({ allowed: true })
+    mockGenerateAndSavePlan.mockRejectedValueOnce(new AiResponseError('invalid', 'end_turn'))
+
+    const app = await buildApp()
+    const res = await app.inject({ method: 'POST', url: '/api/plans', payload: VALID_BODY })
+
+    expect(res.statusCode).toBe(502)
   })
 })
 

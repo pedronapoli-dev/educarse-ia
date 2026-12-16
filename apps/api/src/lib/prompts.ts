@@ -442,8 +442,10 @@ export interface GenerateExercisesInput {
   planPhase?:  'inicial' | 'intermediaria' | 'final'
 }
 
+export const DEFAULT_EXERCISE_COUNT = 3
+
 export function generateExercisesPrompt(params: GenerateExercisesInput): string {
-  const count = params.count ?? 3
+  const count = params.count ?? DEFAULT_EXERCISE_COUNT
 
   const bloomInstruction = params.bloomLevel
     ? `Gere as questões no nível "${params.bloomLevel}" da Taxonomia de Bloom:

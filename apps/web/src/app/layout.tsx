@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import { connection } from 'next/server'
 import { Inter, Fraunces } from 'next/font/google'
 import { Toaster } from 'sonner'
 import './globals.css'
@@ -45,7 +46,10 @@ export const metadata: Metadata = {
   },
 }
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  // The CSP nonce changes per request (src/proxy.ts), so no page can be prerendered:
+  // a static page would ship scripts without the nonce and the browser would block them.
+  await connection()
   return (
     <html lang="pt-BR">
       {/* Variables de fonte injetadas pelo next/font; bg/text vêm dos tokens em globals.css */}

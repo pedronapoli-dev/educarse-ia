@@ -35,7 +35,9 @@ const aiMessage = (text: string) => ({
   usage: { input_tokens: 100, output_tokens: 100 },
 })
 
-const AI_PLAN = aiMessage(JSON.stringify({ title: 'Plano', total_weeks: 1, schedule: [{ week: 1, days: [{ day: 1, topic: 'Limites' }] }] }))
+const AI_PLAN = aiMessage(JSON.stringify({ title: 'Plano', total_weeks: 1, schedule: [{ week: 1, focus: 'Limites', days: [
+  { day: 1, topic: 'Limites', duration_minutes: 60, type: 'teoria', priority: 'alta', completed: false },
+] }] }))
 const AI_CHECKIN = aiMessage(JSON.stringify({ week: 1, mastery_achieved: true, feedback: 'ok' }))
 const AI_RECALIBRATION = aiMessage(JSON.stringify({ diagnosis: 'ok', adjustments: [] }))
 
