@@ -119,7 +119,7 @@ export const createSubscriptionUrl = async (
   const session = await stripe.checkout.sessions.create({
     mode:                 'subscription',
     customer:             customerId,
-    payment_method_types: ['card'],
+    allowed_payment_method_types: ['card'],
     line_items:  [{ price: priceId, quantity: 1 }],
     metadata:    { user_id: userId },
     success_url: `${frontendUrl}/planos/sucesso?session_id={CHECKOUT_SESSION_ID}`,
