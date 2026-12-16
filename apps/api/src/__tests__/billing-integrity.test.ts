@@ -199,6 +199,26 @@ describe('cobrança e plano do aluno', () => {
       },
     )
 
+    it('preço que não é de nenhum plano não libera plano pago', async () => {
+      const customer = fake.addCustomer()
+      const subscription = fake.addSubscription(customer, 'price_legacy')
+      await seedUser({ stripe_customer_id: customer })
+
+      const response = await sendEvent('customer.subscription.updated', subscription)
+
+      expect(response.statusCode).toBe(200)
+      expect((await readUser())?.plan).toBe('free')
+    })
+
+    it('preço desconhecido mantém o plano que o aluno já tinha', async () => {
+      const { customer, subscription } = await subscribedUser('basic')
+      fake.addSubscription(customer, 'price_legacy')
+
+      await sendEvent('customer.subscription.updated', subscription)
+
+      expect((await readUser())?.plan).toBe('basic')
+    })
+
     it('pausar o pagamento pelo portal suspende o plano, mesmo com a assinatura active', async () => {
       const { subscription } = await subscribedUser('pro')
       subscription.pause_collection = { behavior: 'void' }

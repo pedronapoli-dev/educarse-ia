@@ -149,6 +149,19 @@ describe('generateAndSavePlan', () => {
     expect(userPrompt).toContain('SM-2')
   })
 
+  it('mostra os bloqueios anteriores do aluno no prompt da geração', async () => {
+    // given
+    process.env.YOUTUBE_API_KEY = ''
+    mockChain.single = vi.fn().mockResolvedValueOnce({ data: baseSubject, error: null })
+    mockCreatePlan.mockResolvedValueOnce({ data: basePlan, error: null })
+    mockGenerate.mockResolvedValueOnce(JSON.stringify(generatedPlan))
+    // when
+    await generateAndSavePlan({ ...basePlanInput, previousBlocks: ['Limites laterais', 'Regra da cadeia'] })
+    // then
+    const [, userPrompt] = mockGenerate.mock.calls[0]
+    expect(userPrompt).toContain('Bloqueios anteriores: Limites laterais; Regra da cadeia')
+  })
+
   it('injeta contexto YouTube no prompt quando enableYoutube é true e API key está presente', async () => {
     // given
     process.env.YOUTUBE_API_KEY = 'test-key'

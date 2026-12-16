@@ -1,3 +1,5 @@
+import { PublicError } from './public-error'
+
 export type AiResponseFailure = 'truncated' | 'refused' | 'unexpected' | 'invalid'
 
 const AI_FAILURE_MESSAGES: Record<AiResponseFailure, string> = {
@@ -8,11 +10,9 @@ const AI_FAILURE_MESSAGES: Record<AiResponseFailure, string> = {
 }
 
 // Upstream failure: surfaced as 502 so clients can tell it apart from a bug in this API.
-export class AiResponseError extends Error {
-  readonly statusCode = 502
-
+export class AiResponseError extends PublicError {
   constructor(readonly failure: AiResponseFailure, readonly stopReason: string | null) {
-    super(AI_FAILURE_MESSAGES[failure])
+    super(502, AI_FAILURE_MESSAGES[failure])
     this.name = 'AiResponseError'
   }
 }

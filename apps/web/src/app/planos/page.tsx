@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 import {
   Check, Sparkles, Zap, Crown, GraduationCap, ArrowLeft, Loader2,
 } from 'lucide-react'
-import { api } from '@/lib/api'
+import { api, ApiAuthError, ApiError } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
 // ── Dados dos planos ──────────────────────────────────────────
@@ -113,8 +113,8 @@ const PlanosPage = () => {
       const { url } = await api.post<{ url: string }>('/api/checkout', { plan })
       window.location.href = url
     } catch (err: unknown) {
-      const message = typeof err === 'object' && err !== null && 'error' in err && typeof err.error === 'string' && err.error
-      toast.error(message || 'Não foi possível iniciar o pagamento. Tente novamente.')
+      if (err instanceof ApiAuthError) return
+      toast.error(err instanceof ApiError ? err.message : 'Não foi possível iniciar o pagamento. Tente novamente.')
       setLoading(null)
     }
   }

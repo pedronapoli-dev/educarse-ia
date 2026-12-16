@@ -1,6 +1,7 @@
 import { MAX_EMENTARIO_SELECTION, PLAN_LIMITS } from '@educarseia/types'
 import type { UserPlan, LimitedResponse, UsageWarning } from '@educarseia/types'
 import { runWithAiBilling } from './ai-billing'
+import { PublicError } from './public-error'
 import { supabase } from './supabase'
 
 // ── Constantes ────────────────────────────────────────────────────────────────
@@ -19,10 +20,9 @@ const buildUsage = (used: number, max: number | null) => ({
 
 // O JWT continua válido por até 1h depois de excluir a conta, mas a linha em
 // public.users já não existe: sem ela não há plano nem cota, então a requisição é recusada.
-export class AccountNotFoundError extends Error {
-  readonly statusCode = 401
+export class AccountNotFoundError extends PublicError {
   constructor() {
-    super('Conta não encontrada. Entre novamente.')
+    super(401, 'Conta não encontrada. Entre novamente.')
     this.name = 'AccountNotFoundError'
   }
 }

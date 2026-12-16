@@ -1,4 +1,5 @@
 import { createClient } from './supabase'
+import { getSafeRedirectPath } from './safe-redirect'
 import type { Plan, Subject, EmentarioEntry, Exercise, CreatePlanInput, PlanCheckin, RecalibrateResult, LimitedResponse, CooldownResponse } from '@/types'
 
 export type SubjectParseResult =
@@ -27,28 +28,75 @@ export class ApiCooldownError extends Error {
   }
 }
 
-async function getAuthHeader(): Promise<Record<string, string>> {
+/** Falha da API, com a mensagem em pt-BR que ela mandou. */
+export class ApiError extends Error {
+  readonly status: number
+  readonly code?: string
+  readonly hint?: string
+  constructor(status: number, data: Record<string, unknown>) {
+    const message = [data.message, data.error].find((text): text is string => typeof text === 'string' && text.length > 0)
+    super(message ?? 'Não foi possível concluir. Tente novamente.')
+    this.status = status
+    if (typeof data.code === 'string') this.code = data.code
+    if (typeof data.hint === 'string') this.hint = data.hint
+  }
+}
+
+/** A sessão acabou e não pôde ser renovada: o aluno já está a caminho do login. */
+export class ApiAuthError extends Error {
+  constructor() {
+    super('Sua sessão expirou. Entre novamente.')
+  }
+}
+
+const authHeaderFor = (accessToken: string | undefined): Record<string, string> =>
+  accessToken ? { Authorization: `Bearer ${accessToken}` } : {}
+
+const redirectToLogin = () => {
+  const { origin, pathname, search } = window.location
+  const next = getSafeRedirectPath(`${pathname}${search}`, origin, '/dashboard')
+  // Carga completa de propósito: depois do signOut, nenhum estado da sessão antiga fica na memória.
+  // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- api.ts roda fora de componentes, sem router
+  window.location.assign(`/login?next=${encodeURIComponent(next)}`)
+}
+
+/**
+ * Faz a chamada com o token atual. Num 401, renova a sessão e tenta uma vez de novo;
+ * se ainda assim for recusada, encerra a sessão e leva o aluno ao login.
+ */
+const sendAuthorized = async (path: string, buildInit: (authHeader: Record<string, string>) => RequestInit): Promise<Response> => {
   const supabase = createClient()
   const { data } = await supabase.auth.getSession()
-  const token = data.session?.access_token
-  return token ? { Authorization: `Bearer ${token}` } : {}
+  const response = await fetch(`${BASE_URL}${path}`, buildInit(authHeaderFor(data.session?.access_token)))
+  if (response.status !== 401) return response
+
+  const { data: refreshed, error } = await supabase.auth.refreshSession()
+  const retried = !error && refreshed.session
+    ? await fetch(`${BASE_URL}${path}`, buildInit(authHeaderFor(refreshed.session.access_token)))
+    : null
+  if (retried && retried.status !== 401) return retried
+
+  await supabase.auth.signOut()
+  redirectToLogin()
+  throw new ApiAuthError()
+}
+
+const throwApiError = async (response: Response): Promise<never> => {
+  const data: Record<string, unknown> = await response.json().catch(() => ({}))
+  if (response.status === 402) throw new ApiLimitError(data as unknown as LimitedResponse)
+  if (response.status === 429 && data.cooldown) throw new ApiCooldownError(data as unknown as CooldownResponse)
+  throw new ApiError(response.status, data)
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const authHeader = await getAuthHeader()
-  const res = await fetch(`${BASE_URL}${path}`, {
+  const response = await sendAuthorized(path, authHeader => ({
     method,
     headers: { 'Content-Type': 'application/json', ...authHeader },
     body: body ? JSON.stringify(body) : undefined,
-  })
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}))
-    if (res.status === 402) throw new ApiLimitError(data as LimitedResponse)
-    if (res.status === 429 && (data as Partial<CooldownResponse>).cooldown) throw new ApiCooldownError(data as CooldownResponse)
-    throw { status: res.status, error: res.statusText, ...data }
-  }
-  if (res.status === 204) return undefined as T
-  return res.json()
+  }))
+  if (!response.ok) return throwApiError(response)
+  if (response.status === 204) return undefined as T
+  return response.json()
 }
 
 export const api = {
@@ -57,16 +105,11 @@ export const api = {
 
 export const subjectsApi = {
   uploadPdf: async (file: File): Promise<SubjectParseResult> => {
-    const authHeader = await getAuthHeader()
     const form = new FormData()
     form.append('file', file)
-    const res = await fetch(`${BASE_URL}/api/subjects/upload`, { method: 'POST', headers: authHeader, body: form })
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ error: res.statusText }))
-      if (res.status === 402) throw new ApiLimitError(err as LimitedResponse)
-      throw { status: res.status, ...err }
-    }
-    return res.json() as Promise<SubjectParseResult>
+    const response = await sendAuthorized('/api/subjects/upload', authHeader => ({ method: 'POST', headers: authHeader, body: form }))
+    if (!response.ok) return throwApiError(response)
+    return response.json() as Promise<SubjectParseResult>
   },
   fromText: (text: string)  => request<SubjectParseResult>('POST', '/api/subjects/text', { text }),
   completeEmentario: (entries: EmentarioEntry[], sourceType: 'pdf' | 'text') =>

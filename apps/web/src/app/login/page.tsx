@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase'
 import { translateAuthError } from '@/lib/auth-errors'
+import { getSafeRedirectPath } from '@/lib/safe-redirect'
 import { Footer } from '@/components/Footer'
 import { BrandMark } from '@/components/BrandMark'
 import { AlertCircle, Loader2, MailCheck, ArrowLeft } from 'lucide-react'
@@ -28,7 +29,9 @@ const LoginPage = () => {
     if (mode === 'signin') {
       const { error } = await supabase.auth.signInWithPassword({ email, password })
       if (error) { setError(translateAuthError(error.message)); setIsLoading(false); return }
-      router.push('/dashboard')
+      // Quem caiu aqui com a sessão expirada volta à página onde estava
+      const next = new URLSearchParams(window.location.search).get('next')
+      router.push(getSafeRedirectPath(next, window.location.origin, '/dashboard'))
       router.refresh()
       return
     }

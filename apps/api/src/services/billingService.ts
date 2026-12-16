@@ -1,5 +1,6 @@
 import type Stripe from 'stripe'
 import type { UserPlan } from '@educarseia/types'
+import { planForPrice } from '../lib/price-ids'
 import { isMissingResource, stripe } from '../lib/stripe'
 import { supabase } from '../lib/supabase'
 
@@ -17,17 +18,6 @@ const grantsAccess = ({ status, pause_collection }: Stripe.Subscription): boolea
 
 /** O aluno já assina, mas a página para gerenciar a assinatura não abriu. */
 export class BillingPortalError extends Error {}
-
-// Mapeia Price ID → tier do plano
-const resolvePlan = (priceId: string | undefined): UserPlan => {
-  const plansByPrice: Record<string, UserPlan> = {
-    [process.env.STRIPE_PRICE_ID_BASIC ?? '']: 'basic',
-    [process.env.STRIPE_PRICE_ID_PRO   ?? '']: 'pro',
-    [process.env.STRIPE_PRICE_ID_MAX   ?? '']: 'max',
-    [process.env.STRIPE_PRICE_ID_BETA  ?? '']: 'beta',
-  }
-  return plansByPrice[priceId ?? ''] ?? 'pro'  // fallback conservador
-}
 
 // Um cliente apagado na Stripe não tem mais nada a cobrar
 const emptyIfCustomerMissing = async <T>(list: Promise<{ data: T[] }>): Promise<T[]> => {
@@ -135,22 +125,43 @@ export const createSubscriptionUrl = async (
   return (winner ?? session).url
 }
 
+const bestPlan = (plans: UserPlan[]): UserPlan => plans.reduce<UserPlan>(
+  (best, candidate) => PLANS_BY_RANK.indexOf(candidate) > PLANS_BY_RANK.indexOf(best) ? candidate : best,
+  'free',
+)
+
+const readCurrentPlan = async (customerId: string, userId?: string): Promise<UserPlan> => {
+  const users = supabase.from('users').select('plan')
+  const { data, error } = await (userId ? users.eq('id', userId) : users.eq('stripe_customer_id', customerId))
+    .maybeSingle()
+  if (error) throw new Error(`Falha ao ler o plano do cliente ${customerId}: ${error.message}`)
+  return data?.plan ?? 'free'
+}
+
 /**
  * Grava o plano a partir das assinaturas que existem agora na Stripe, não do conteúdo
  * do evento: eventos repetidos ou fora de ordem chegam sempre ao mesmo resultado.
  * Com userId, também vincula o cliente ao aluno.
+ *
+ * Um preço que não é de nenhum plano nunca libera plano pago: o aluno fica com o que
+ * já tinha, e o preço volta em unknownPrices para alguém olhar.
  */
 export const syncPlan = async (
   customerId: string, userId?: string,
-): Promise<{ userFound: boolean; openSubscriptions: number }> => {
+): Promise<{ userFound: boolean; openSubscriptions: number; unknownPrices: string[] }> => {
   const subscriptions = await listOpenSubscriptions(customerId)
-  const plan = subscriptions
-    .filter(grantsAccess)
-    .map(subscription => resolvePlan(subscription.items.data[0]?.price.id))
-    .reduce<UserPlan>(
-      (best, candidate) => PLANS_BY_RANK.indexOf(candidate) > PLANS_BY_RANK.indexOf(best) ? candidate : best,
-      'free',
-    )
+  const knownPlans: UserPlan[] = []
+  const unknownPrices: string[] = []
+  for (const subscription of subscriptions.filter(grantsAccess)) {
+    const priceId = subscription.items.data[0]?.price.id
+    const plan = planForPrice(priceId)
+    if (plan) knownPlans.push(plan)
+    else unknownPrices.push(priceId ?? '(sem preço)')
+  }
+
+  const plan = bestPlan(unknownPrices.length > 0
+    ? [...knownPlans, await readCurrentPlan(customerId, userId)]
+    : knownPlans)
 
   const users = supabase.from('users')
   const { data, error } = await (userId
@@ -159,7 +170,7 @@ export const syncPlan = async (
   ).select('id')
   if (error) throw new Error(`Falha ao gravar o plano do cliente ${customerId}: ${error.message}`)
 
-  return { userFound: data.length > 0, openSubscriptions: subscriptions.length }
+  return { userFound: data.length > 0, openSubscriptions: subscriptions.length, unknownPrices }
 }
 
 /** Encerra tudo que ainda pode cobrar o cliente. Lança se algo continuar ativo. */

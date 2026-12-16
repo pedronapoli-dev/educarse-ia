@@ -1,17 +1,9 @@
 import { FastifyPluginAsync } from 'fastify'
+import { type PaidPlan, readPriceIds } from '../lib/price-ids'
 import { BillingPortalError, createSubscriptionUrl } from '../services/billingService'
 
-type PlanKey = 'basic' | 'pro' | 'max' | 'beta'
-
-const PRICE_IDS: Record<PlanKey, string | undefined> = {
-  basic: process.env.STRIPE_PRICE_ID_BASIC,
-  pro:   process.env.STRIPE_PRICE_ID_PRO,
-  max:   process.env.STRIPE_PRICE_ID_MAX,
-  beta:  process.env.STRIPE_PRICE_ID_BETA,
-}
-
 export const checkoutRoutes: FastifyPluginAsync = async (fastify) => {
-  fastify.post<{ Body: { plan: PlanKey } }>(
+  fastify.post<{ Body: { plan: PaidPlan } }>(
     '/checkout',
     {
       preHandler: [fastify.authenticate],
@@ -29,9 +21,7 @@ export const checkoutRoutes: FastifyPluginAsync = async (fastify) => {
       const userId = request.user.sub
       const { plan } = request.body
 
-      const priceId = PRICE_IDS[plan]
-      if (!priceId) return reply.status(400).send({ error: `Plano '${plan}' não configurado.` })
-
+      const priceId = readPriceIds()[plan]
       const frontendUrl = process.env.FRONTEND_URL ?? 'http://localhost:3000'
 
       try {

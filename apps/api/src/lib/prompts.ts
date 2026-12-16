@@ -12,7 +12,7 @@
 //   2. User prompt   → dados concretos + schema de saída
 // ============================================================
 
-export const PROMPTS_VERSION = '3.0.0'
+export const PROMPTS_VERSION = '3.0.1'
 
 // ─────────────────────────────────────────────────────────────
 // PARSE SUBJECT
@@ -342,13 +342,14 @@ export interface GeneratePlanInput {
 }
 
 export function generatePlanPrompt(params: GeneratePlanInput): string {
-  const profileSection = (params.priorKnowledgeLevel !== undefined || params.applicationContext)
-    ? `\nPERFIL DO ALUNO:
-- Conhecimento prévio: ${params.priorKnowledgeLevel ?? '?'}/10 (${params.studentLevel ?? 'não avaliado'})
-${params.applicationContext ? `- Objetivo real: ${params.applicationContext}` : ''}
-${params.learningFormats?.length ? `- Formatos preferidos: ${params.learningFormats.join(', ')}` : ''}
-${params.previousBlocks?.length ? `- Bloqueios anteriores: ${params.previousBlocks.join('; ')}` : ''}`
-    : ''
+  const profileLines = [
+    params.priorKnowledgeLevel !== undefined
+      && `- Conhecimento prévio: ${params.priorKnowledgeLevel}/10 (${params.studentLevel ?? 'não avaliado'})`,
+    params.applicationContext && `- Objetivo real: ${params.applicationContext}`,
+    params.learningFormats?.length && `- Formatos preferidos: ${params.learningFormats.join(', ')}`,
+    params.previousBlocks?.length && `- Bloqueios anteriores: ${params.previousBlocks.join('; ')}`,
+  ].filter((line): line is string => Boolean(line))
+  const profileSection = profileLines.length ? `\nPERFIL DO ALUNO:\n${profileLines.join('\n')}` : ''
 
   return `
 Crie um plano de estudos para "${params.subjectName}"${params.course ? ` (${params.course})` : ''}.
