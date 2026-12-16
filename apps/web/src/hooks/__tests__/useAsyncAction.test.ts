@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { useAsyncAction } from '../useAsyncAction'
-import { ApiLimitError, ApiCooldownError } from '@/lib/api'
+import { ApiAuthError, ApiError, ApiLimitError, ApiCooldownError } from '@/lib/api'
 import type { LimitedResponse, CooldownResponse } from '@/types'
 
 describe('useAsyncAction', () => {
@@ -62,6 +62,29 @@ describe('useAsyncAction', () => {
     expect(result.current.error).toBe('Falhou')
     expect(result.current.limitError).toBeNull()
     expect(result.current.cooldownError).toBeNull()
+  })
+
+  it('mostra a mensagem que a API mandou', async () => {
+    const { result } = renderHook(() => useAsyncAction<string>())
+
+    await act(async () => {
+      await result.current.execute(async () => { throw new ApiError(400, { error: 'previous_blocks: no máximo 20 itens.' }) })
+    })
+
+    expect(result.current.error).toBe('previous_blocks: no máximo 20 itens.')
+  })
+
+  it('não mostra erro quando a sessão expirou: o aluno já está indo para o login', async () => {
+    const { result } = renderHook(() => useAsyncAction<string>())
+
+    await act(async () => {
+      await result.current.execute(async () => { throw new ApiAuthError() })
+    })
+
+    expect(result.current.error).toBeNull()
+    expect(result.current.limitError).toBeNull()
+    expect(result.current.cooldownError).toBeNull()
+    expect(result.current.loading).toBe(false)
   })
 
   it('reset limpa result e todos os estados de erro', async () => {

@@ -4,17 +4,11 @@ import { useState, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import { useDropzone } from 'react-dropzone'
 import { Upload, FileText, Loader2, ChevronRight, AlertCircle, Check, Sparkles } from 'lucide-react'
-import { ApiLimitError, subjectsApi, plansApi } from '@/lib/api'
+import { ApiAuthError, ApiError, ApiLimitError, subjectsApi, plansApi } from '@/lib/api'
 import { EmentarioSubjectPicker } from '@/components/EmentarioSubjectPicker'
 import { LimitReachedBlock } from '@/components/LimitReachedBlock'
 import { MAX_FREE_TEXT_CHARS, MAX_LABEL_CHARS } from '@/types'
 import type { Subject, EmentarioEntry, LimitedResponse, NewPlanStep, LearningFormat, StudentProfile } from '@/types'
-
-const extractApiError = (err: unknown, fallback: string): string => {
-  if (err && typeof err === 'object' && 'error' in err) return String((err as { error: string }).error)
-  if (err instanceof Error) return err.message
-  return fallback
-}
 
 const STEPS: { key: NewPlanStep; label: string }[] = [
   { key: 'upload',            label: 'Upload'     },
@@ -84,11 +78,13 @@ const NewPlanPage = () => {
   const isEmentarioFlow = ementarioEntries.length > 0
 
   const showLimitOrError = useCallback((err: unknown, fallback: string) => {
+    // A sessão acabou e api.ts já levou o aluno ao login
+    if (err instanceof ApiAuthError) return
     if (err instanceof ApiLimitError) {
       setLimitError({ limited: true, upgrade_url: err.upgrade_url, usage: err.usage })
       setError(null)
     } else {
-      setError(extractApiError(err, fallback))
+      setError(err instanceof ApiError ? err.message : fallback)
     }
   }, [])
 
@@ -114,13 +110,9 @@ const NewPlanPage = () => {
         setStep('confirm')
       }
     } catch (err: unknown) {
-      const apiErr = err && typeof err === 'object' ? (err as Record<string, unknown>) : {}
-      if (typeof apiErr.code === 'string' && apiErr.code.startsWith('PDF_')) {
-        setError(
-          (apiErr.message as string | undefined) ??
-          'Não foi possível processar este PDF. Tente outro arquivo ou insira o texto manualmente.'
-        )
-        setScannedHint((apiErr.hint as string | undefined) ?? null)
+      if (err instanceof ApiError && err.code?.startsWith('PDF_')) {
+        setError(err.message)
+        setScannedHint(err.hint ?? null)
       } else {
         showLimitOrError(err, 'Erro ao processar o PDF.')
         setScannedHint(null)

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createSupabaseMiddlewareClient } from './lib/supabase-server'
 import { buildContentSecurityPolicy, createNonce } from './lib/security-headers'
+import { getSafeRedirectPath } from './lib/safe-redirect'
 
 const PUBLIC_PATHS = ['/', '/login', '/termos', '/privacidade', '/planos']
 
@@ -22,13 +23,17 @@ export const proxy = async (request: NextRequest): Promise<NextResponse> => {
   const supabase = createSupabaseMiddlewareClient(request, response)
   const { data: { session } } = await supabase.auth.getSession()
 
-  const { pathname } = request.nextUrl
+  const { pathname, search, origin, searchParams } = request.nextUrl
 
+  // A página pedida segue em ?next= para o aluno voltar a ela depois de entrar
   if (!session && !PUBLIC_PATHS.includes(pathname)) {
-    return NextResponse.redirect(new URL('/login', request.url))
+    const loginUrl = new URL('/login', request.url)
+    loginUrl.searchParams.set('next', `${pathname}${search}`)
+    return NextResponse.redirect(loginUrl)
   }
   if (session && (pathname === '/login' || pathname === '/')) {
-    return NextResponse.redirect(new URL('/dashboard', request.url))
+    const next = pathname === '/login' ? searchParams.get('next') : null
+    return NextResponse.redirect(new URL(getSafeRedirectPath(next, origin, '/dashboard'), request.url))
   }
   return response
 }

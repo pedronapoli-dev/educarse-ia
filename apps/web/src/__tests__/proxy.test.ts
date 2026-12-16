@@ -43,15 +43,28 @@ describe('proxy', () => {
       .not.toBe(nonceOf(second.headers.get('Content-Security-Policy')))
   })
 
-  it('redireciona para /login quem não tem sessão numa página protegida', async () => {
-    const response = await proxy(new NextRequest('http://localhost:3000/dashboard'))
+  it('redireciona para /login quem não tem sessão numa página protegida, guardando a página', async () => {
+    const response = await proxy(new NextRequest('http://localhost:3000/plan/abc?week=2'))
     expect(response.status).toBe(307)
-    expect(response.headers.get('location')).toBe('http://localhost:3000/login')
+    expect(response.headers.get('location'))
+      .toBe(`http://localhost:3000/login?next=${encodeURIComponent('/plan/abc?week=2')}`)
   })
 
   it('redireciona para /dashboard quem já tem sessão e abre /login', async () => {
     mockGetSession.mockResolvedValueOnce({ data: { session: { user: { id: 'u1' } } } })
     const response = await proxy(new NextRequest('http://localhost:3000/login'))
+    expect(response.headers.get('location')).toBe('http://localhost:3000/dashboard')
+  })
+
+  it('leva quem já tem sessão ao next seguro de /login', async () => {
+    mockGetSession.mockResolvedValueOnce({ data: { session: { user: { id: 'u1' } } } })
+    const response = await proxy(new NextRequest(`http://localhost:3000/login?next=${encodeURIComponent('/plan/abc')}`))
+    expect(response.headers.get('location')).toBe('http://localhost:3000/plan/abc')
+  })
+
+  it('ignora um next de outro site em /login', async () => {
+    mockGetSession.mockResolvedValueOnce({ data: { session: { user: { id: 'u1' } } } })
+    const response = await proxy(new NextRequest(`http://localhost:3000/login?next=${encodeURIComponent('//evil.example')}`))
     expect(response.headers.get('location')).toBe('http://localhost:3000/dashboard')
   })
 })

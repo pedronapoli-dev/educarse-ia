@@ -1,5 +1,5 @@
 import { useState, useCallback } from 'react'
-import { ApiLimitError, ApiCooldownError } from '@/lib/api'
+import { ApiAuthError, ApiLimitError, ApiCooldownError } from '@/lib/api'
 import type { LimitedResponse, CooldownResponse } from '@/types'
 
 export const useAsyncAction = <T>() => {
@@ -16,6 +16,8 @@ export const useAsyncAction = <T>() => {
       setResult(data)
       return data
     } catch (err: unknown) {
+      // A sessão acabou e api.ts já levou o aluno ao login: não há o que mostrar aqui
+      if (err instanceof ApiAuthError) return null
       if (err instanceof ApiLimitError) {
         setLimitError({ limited: true, upgrade_url: err.upgrade_url, usage: err.usage })
       } else if (err instanceof ApiCooldownError) {
