@@ -7,6 +7,7 @@ import { Upload, FileText, Loader2, ChevronRight, AlertCircle, Check, Sparkles }
 import { ApiAuthError, ApiError, ApiLimitError, subjectsApi, plansApi } from '@/lib/api'
 import { EmentarioSubjectPicker } from '@/components/EmentarioSubjectPicker'
 import { LimitReachedBlock } from '@/components/LimitReachedBlock'
+import { PreviousBlocksInput, parsePreviousBlocks } from '@/components/PreviousBlocksInput'
 import { MAX_FREE_TEXT_CHARS, MAX_LABEL_CHARS } from '@/types'
 import type { Subject, EmentarioEntry, LimitedResponse, NewPlanStep, LearningFormat, StudentProfile } from '@/types'
 
@@ -64,7 +65,10 @@ const NewPlanPage = () => {
   // Ementário state
   const [ementarioEntries, setEmentarioEntries]     = useState<EmentarioEntry[]>([])
   const [selectionLimit, setSelectionLimit]          = useState(0)
-  const [ementarioSubjects, setEmentarioSubjects]   = useState<Subject[]>([])
+  // Disciplinas já analisadas pela IA, por entrada do ementário: mudar a escolha não paga de novo por elas
+  const [subjectsByEntry, setSubjectsByEntry]        = useState<ReadonlyMap<number, Subject>>(new Map())
+  // Disciplinas que já ganharam plano nesta tela: tentar de novo não as gera outra vez
+  const [plannedSubjectIds, setPlannedSubjectIds]    = useState<ReadonlySet<string>>(new Set())
   const [limitError, setLimitError]                  = useState<LimitedResponse | null>(null)
   const [selectedIndexes, setSelectedIndexes]        = useState<Set<number>>(new Set())
   const [batchProgress, setBatchProgress]            = useState<{ current: number; total: number; name: string } | null>(null)
@@ -76,6 +80,10 @@ const NewPlanPage = () => {
   const [applicationContext, setApplicationContext]   = useState('')
 
   const isEmentarioFlow = ementarioEntries.length > 0
+  const selectedSubjects = ementarioEntries
+    .filter(entry => selectedIndexes.has(entry.index))
+    .flatMap(entry => subjectsByEntry.get(entry.index) ?? [])
+  const pendingSubjects = selectedSubjects.filter(savedSubject => !plannedSubjectIds.has(savedSubject.id))
 
   const showLimitOrError = useCallback((err: unknown, fallback: string) => {
     // A sessão acabou e api.ts já levou o aluno ao login
@@ -96,7 +104,8 @@ const NewPlanPage = () => {
       if (res.isEmentario) {
         setEmentarioEntries(res.entries)
         setSelectionLimit(res.selection_limit)
-        setEmentarioSubjects([])
+        setSubjectsByEntry(new Map())
+        setPlannedSubjectIds(new Set())
         setSelectedIndexes(new Set())
         setStep('select')
       } else {
@@ -125,8 +134,6 @@ const NewPlanPage = () => {
   })
 
   const toggleSubjectSelection = (index: number) => {
-    // A seleção mudou: o resultado anterior da IA não vale mais.
-    setEmentarioSubjects([])
     setSelectedIndexes(prev => {
       const next = new Set(prev)
       if (next.has(index)) next.delete(index)
@@ -136,12 +143,14 @@ const NewPlanPage = () => {
   }
 
   const handleConfirmSelection = async () => {
-    if (ementarioSubjects.length > 0) { setStep('profile'); return }
-    const selectedEntries = ementarioEntries.filter(entry => selectedIndexes.has(entry.index))
+    const entriesToAnalyze = ementarioEntries
+      .filter(entry => selectedIndexes.has(entry.index) && !subjectsByEntry.has(entry.index))
+    if (entriesToAnalyze.length === 0) { setStep('profile'); return }
     setIsLoading(true); setError(null); setLimitError(null)
     try {
-      const { subjects } = await subjectsApi.completeEmentario(selectedEntries, 'pdf')
-      setEmentarioSubjects(subjects)
+      // A API devolve as disciplinas na ordem das entradas enviadas
+      const { subjects } = await subjectsApi.completeEmentario(entriesToAnalyze, 'pdf')
+      setSubjectsByEntry(prev => new Map([...prev, ...entriesToAnalyze.map((entry, position) => [entry.index, subjects[position]] as const)]))
       setStep('profile')
     } catch (err: unknown) {
       showLimitOrError(err, 'Erro ao analisar as disciplinas escolhidas.')
@@ -155,7 +164,7 @@ const NewPlanPage = () => {
       const studentProfile: StudentProfile = {
         prior_knowledge_level: priorKnowledge,
         learning_formats: learningFormats,
-        previous_blocks: previousBlocks ? previousBlocks.split(',').map(s => s.trim()).filter(Boolean) : undefined,
+        previous_blocks: parsePreviousBlocks(previousBlocks),
         application_context: applicationContext,
         weekly_hours_available: hoursPerDay * daysPerWeek,
       }
@@ -171,26 +180,26 @@ const NewPlanPage = () => {
   }
 
   const handleGenerateBatch = async () => {
-    if (ementarioSubjects.length === 0) return
+    if (pendingSubjects.length === 0) return
 
     setStep('generating-batch'); setError(null); setLimitError(null)
     try {
       const studentProfile: StudentProfile = {
         prior_knowledge_level: priorKnowledge,
         learning_formats: learningFormats,
-        previous_blocks: previousBlocks ? previousBlocks.split(',').map(s => s.trim()).filter(Boolean) : undefined,
+        previous_blocks: parsePreviousBlocks(previousBlocks),
         application_context: applicationContext,
         weekly_hours_available: hoursPerDay * daysPerWeek,
       }
 
-      for (let idx = 0; idx < ementarioSubjects.length; idx++) {
-        const savedSubject = ementarioSubjects[idx]
-        setBatchProgress({ current: idx + 1, total: ementarioSubjects.length, name: savedSubject.name })
+      for (const [position, savedSubject] of pendingSubjects.entries()) {
+        setBatchProgress({ current: position + 1, total: pendingSubjects.length, name: savedSubject.name })
         await plansApi.generate({
           subject_id: savedSubject.id, hours_per_day: hoursPerDay,
           days_per_week: daysPerWeek, exam_date: examDate || undefined,
           student_profile: studentProfile,
         })
+        setPlannedSubjectIds(prev => new Set(prev).add(savedSubject.id))
       }
 
       router.push('/dashboard')
@@ -306,7 +315,7 @@ const NewPlanPage = () => {
           <div className="flex gap-3">
             <button
               onClick={() => {
-                setEmentarioEntries([]); setEmentarioSubjects([]); setSelectedIndexes(new Set())
+                setEmentarioEntries([]); setSubjectsByEntry(new Map()); setPlannedSubjectIds(new Set()); setSelectedIndexes(new Set())
                 setLimitError(null); setError(null); setStep('upload')
               }}
               disabled={isLoading}
@@ -505,17 +514,7 @@ const NewPlanPage = () => {
               <label htmlFor="prev-blocks" className="font-semibold">
                 Topicos que te travaram antes <span className="font-normal text-text-subtle">(opcional)</span>
               </label>
-              <p className="text-xs text-text-subtle mt-0.5 mb-2">
-                Separados por virgula. Ex: &quot;Integrais, Limites&quot;
-              </p>
-              <input
-                id="prev-blocks"
-                type="text"
-                value={previousBlocks}
-                maxLength={MAX_LABEL_CHARS}
-                onChange={e => setPreviousBlocks(e.target.value)}
-                placeholder="Nenhum"
-              />
+              <PreviousBlocksInput id="prev-blocks" value={previousBlocks} onChange={setPreviousBlocks} />
             </div>
           </div>
 
@@ -602,7 +601,10 @@ const NewPlanPage = () => {
           <div className="mt-5">
             {isEmentarioFlow ? (
               <button onClick={handleGenerateBatch} className="btn-accent w-full py-2.5">
-                <Sparkles size={15} /> Gerar {selectedIndexes.size} plano{selectedIndexes.size !== 1 ? 's' : ''} com IA
+                <Sparkles size={15} />
+                {pendingSubjects.length < selectedSubjects.length
+                  ? <>Gerar {pendingSubjects.length} plano{pendingSubjects.length !== 1 ? 's' : ''} restante{pendingSubjects.length !== 1 ? 's' : ''} com IA</>
+                  : <>Gerar {pendingSubjects.length} plano{pendingSubjects.length !== 1 ? 's' : ''} com IA</>}
               </button>
             ) : (
               <button onClick={handleGeneratePlan} className="btn-primary w-full py-2.5">
