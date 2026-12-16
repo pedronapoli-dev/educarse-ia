@@ -19,10 +19,10 @@ env:
   ANTHROPIC_API_KEY: sk-ant-placeholder
   STRIPE_SECRET_KEY: sk_test_placeholder
   STRIPE_WEBHOOK_SECRET: whsec_placeholder
-  STRIPE_PRICE_ID_BASIC: price_placeholder
-  STRIPE_PRICE_ID_PRO: price_placeholder
-  STRIPE_PRICE_ID_MAX: price_placeholder
-  STRIPE_PRICE_ID_BETA: price_placeholder
+  STRIPE_PRICE_ID_BASIC: price_placeholder_basic
+  STRIPE_PRICE_ID_PRO: price_placeholder_pro
+  STRIPE_PRICE_ID_MAX: price_placeholder_max
+  STRIPE_PRICE_ID_BETA: price_placeholder_beta
   FRONTEND_URL: http://localhost:3000
   NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
   NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder-anon-key
