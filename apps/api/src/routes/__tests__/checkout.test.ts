@@ -2,10 +2,8 @@
  * Integration tests for POST /api/checkout (apps/api/src/routes/checkout.ts)
  *
  * Cobre 200 {url} para cada plano pago (basic/pro/max/beta), 400 quando o
- * plano está fora do enum, e 400 quando a env var do price ID do plano não
- * está configurada — esse último caso usa vi.resetModules() + dynamic import,
- * já que PRICE_IDS é computado uma única vez no carregamento do módulo a
- * partir de process.env. Também cobre 502 com mensagem própria quando a Stripe falha.
+ * plano está fora do enum e 502 com mensagem própria quando a Stripe falha.
+ * Price ID faltando impede a subida do servidor (lib/__tests__/price-ids.test.ts).
  * Mocka o billingService; as regras de cobrança são testadas em
  * src/__tests__/billing-integrity.test.ts.
  */
@@ -94,23 +92,5 @@ describe('POST /api/checkout', () => {
 
     expect(res.statusCode).toBe(400)
     expect(mockCreateSubscriptionUrl).not.toHaveBeenCalled()
-  })
-
-  it('retorna 400 quando a env var do price ID do plano não está configurada', async () => {
-    const original = process.env.STRIPE_PRICE_ID_BASIC
-    delete process.env.STRIPE_PRICE_ID_BASIC
-    vi.resetModules()
-
-    try {
-      const { checkoutRoutes: freshCheckoutRoutes } = await import('../checkout.js')
-      const app = await buildApp(freshCheckoutRoutes)
-      const res = await app.inject({ method: 'POST', url: '/api/checkout', payload: { plan: 'basic' } })
-
-      expect(res.statusCode).toBe(400)
-      expect(res.json()).toEqual({ error: "Plano 'basic' não configurado." })
-      expect(mockCreateSubscriptionUrl).not.toHaveBeenCalled()
-    } finally {
-      process.env.STRIPE_PRICE_ID_BASIC = original
-    }
   })
 })

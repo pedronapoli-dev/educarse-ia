@@ -34,13 +34,16 @@ export const webhookRoutes: FastifyPluginAsync = async (fastify) => {
     if (!change) return { received: true }
 
     try {
-      const { userFound, openSubscriptions } = await syncPlan(change.customerId, change.userId)
+      const { userFound, openSubscriptions, unknownPrices } = await syncPlan(change.customerId, change.userId)
       // Reenviar não resolveria estes dois casos: alguém precisa olhar
       if (change.userId && !userFound) {
         fastify.log.error({ eventId: event.id, ...change }, 'Checkout pago por um usuário que não existe')
       }
       if (openSubscriptions > 1) {
         fastify.log.error({ eventId: event.id, ...change, openSubscriptions }, 'Cliente com mais de uma assinatura')
+      }
+      if (unknownPrices.length > 0) {
+        fastify.log.error({ eventId: event.id, ...change, unknownPrices }, 'Assinatura com preço que não é de nenhum plano')
       }
     } catch (err) {
       // Qualquer status fora de 2xx faz a Stripe reenviar o evento
