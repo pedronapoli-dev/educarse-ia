@@ -8,8 +8,6 @@
 
 **Pedagogical foundation:** Freire (autonomy), Piaget (constructivism), Vygotsky (ZDP/scaffolding), Bloom (taxonomy + mastery learning), Darcy Ribeiro (integral education), Sweller (cognitive load), Ebbinghaus (spaced repetition). These are not decorative — every prompt, schedule field, and UI element reflects them.
 
-**Planned, not built:** PDF export.
-
 ## Design Decisions to Preserve
 
 - **SkillRouter:** Always route through routeSkill() — never hardcode prompts in routes.
@@ -57,32 +55,18 @@
 - Code: English
 - User-facing strings: Portuguese (pt-BR)
 
-## Environment Variables
+## Backlog
 
-Full lists: `apps/api/.env.example` and `apps/web/.env.example`. `YOUTUBE_API_KEY` and `NEXT_PUBLIC_DISCORD_INVITE_URL` are optional.
+Open work lives in the private GitHub Project "educar-se-ia backlog" (`gh project item-list 1 --owner pedronapoli-dev --format json`); its README has the fields and rules.
+- Unfixed security findings and prod work are **private drafts**: never put their details in public issues, PRs or commits before the fix ships.
+- PRs list `Closes #N` for each issue they fix. Anything found but not fixed becomes a new item, not a memory note.
 
-Stripe prices:
-```
-STRIPE_PRICE_ID_BASIC    # price_1TgcXJLt6PKI7uHGsGd5CMqI — R$19.90/mês
-STRIPE_PRICE_ID_PRO      # price_1TgcXKLt6PKI7uHGJsP6kaLS — R$29.90/mês
-STRIPE_PRICE_ID_MAX      # price_1TgcXLLt6PKI7uHG5cYbDeo9 — R$249.90/ano
-STRIPE_PRICE_ID_BETA     # price_1TgcXMLt6PKI7uHGLO3N1x6B — R$14.90/mês
-```
+## Environment & Deploy
 
-## Deploy Targets
-See `DEPLOY.md`.
+Env vars: `apps/api/.env.example`, `apps/web/.env.example`; prod values and Stripe price ids in `DEPLOY.md`.
 
 ## CI/CD
 
-- **CI:** `.github/workflows/ci.yaml` runs on every push to `main` and on every
-  PR targeting `main` — `type-check`, `lint`, `test`, `build` across all
-  workspaces (Node 24, matches API Dockerfile).
-- **Workflow:** non-trivial changes go through a feature branch + PR. CI runs
-  automatically on the PR, and Vercel auto-generates a preview deployment URL
-  for it (project already connected to GitHub) — use that preview for
-  browser verification.
-  Trivial fixes can still be pushed directly to `main` — CI still runs on push.
-- **CD:** unchanged — Vercel (apps/web) and Railway (apps/api) auto-deploy
-  from `main` on every push/merge, as documented in DEPLOY.md.
-- **Branch protection:** `main` requires the `ci` status check to pass before
-  merging (configured in GitHub repo settings, not in code).
+- CI (`.github/workflows/ci.yaml`) runs `type-check`, `lint`, `test`, `build` (Node 24), integration tests and E2E on every PR and push to `main`; `main` requires the `ci` check.
+- Non-trivial changes: feature branch + PR; verify UI on the Vercel preview of the PR. Trivial fixes may go straight to `main`.
+- CD: Vercel (apps/web) and Railway (apps/api) auto-deploy from `main`.

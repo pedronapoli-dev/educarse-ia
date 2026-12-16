@@ -79,9 +79,12 @@ SUPABASE_ANON_KEY=<anon-key>
 ANTHROPIC_API_KEY=<sk-ant-...>
 JWT_SECRET=<não usado com JWKS, mas manter compatibilidade>
 FRONTEND_URL=https://educarse-ia.com.br
-STRIPE_SECRET_KEY=<sk_...> (opcional por enquanto)
-STRIPE_WEBHOOK_SECRET=<whsec_...> (opcional por enquanto)
-STRIPE_PRICE_ID_PRO=<price_...> (opcional por enquanto)
+STRIPE_SECRET_KEY=<sk_...>
+STRIPE_WEBHOOK_SECRET=<whsec_...>
+STRIPE_PRICE_ID_BASIC=price_1TgcXJLt6PKI7uHGsGd5CMqI   # R$19,90/mês
+STRIPE_PRICE_ID_PRO=price_1TgcXKLt6PKI7uHGJsP6kaLS     # R$29,90/mês
+STRIPE_PRICE_ID_MAX=price_1TgcXLLt6PKI7uHG5cYbDeo9     # R$249,90/ano
+STRIPE_PRICE_ID_BETA=price_1TgcXMLt6PKI7uHGLO3N1x6B    # R$14,90/mês
 YOUTUBE_API_KEY=<key> (opcional, degrada graciosamente)
 ```
 
