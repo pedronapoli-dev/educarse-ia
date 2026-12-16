@@ -70,6 +70,7 @@ export const plansRoutes: FastifyPluginAsync = async (fastify) => {
         enableYoutube: request.body.enable_youtube,
         priorKnowledgeLevel: sp?.prior_knowledge_level,
         learningFormats:     sp?.learning_formats,
+        previousBlocks:      sp?.previous_blocks,
         applicationContext:  sp?.application_context,
       }))
     } catch (error) {

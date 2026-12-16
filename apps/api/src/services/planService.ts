@@ -18,6 +18,7 @@ export interface PlanInput {
   // Optional student profile — enables router-based personalization
   priorKnowledgeLevel?: number    // 0-10
   learningFormats?:     string[]
+  previousBlocks?:      string[]
   applicationContext?:  string
   // MCP enrichments (opt-in flags)
   enableSm2?:     boolean   // SM-2 adaptive review intervals instead of fixed +1/+3/+7/+21
@@ -100,6 +101,7 @@ export async function generateAndSavePlan(input: PlanInput) {
     totalWeeks, examDate: input.examDate, course: input.course ?? subject.course,
     priorKnowledgeLevel: input.priorKnowledgeLevel,
     learningFormats: input.learningFormats,
+    previousBlocks: input.previousBlocks,
     applicationContext: input.applicationContext,
     studentLevel, urgency, concise,
   }) + sm2Context + youtubeContext

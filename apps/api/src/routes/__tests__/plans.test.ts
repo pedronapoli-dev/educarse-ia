@@ -168,6 +168,25 @@ describe('POST /api/plans', () => {
     expect(mockRunWithApiCallRefund).toHaveBeenCalledWith(TEST_USER_ID, expect.any(Function))
   })
 
+  it('repassa o perfil do aluno, incluindo os bloqueios anteriores, para a geração', async () => {
+    mockCountUserPlans.mockResolvedValueOnce(0)
+    mockCheckPlansLimit.mockResolvedValueOnce({ allowed: true })
+    mockCheckAndIncrementApiCall.mockResolvedValueOnce({ allowed: true })
+    mockGenerateAndSavePlan.mockResolvedValueOnce({ id: 'plan-1', title: 'Plano de teste' })
+    const previousBlocks = ['Limites laterais', 'Regra da cadeia']
+
+    const app = await buildApp()
+    const res = await app.inject({
+      method: 'POST', url: '/api/plans',
+      payload: { ...VALID_BODY, student_profile: { ...PROFILE, previous_blocks: previousBlocks } },
+    })
+
+    expect(res.statusCode).toBe(201)
+    expect(mockGenerateAndSavePlan).toHaveBeenCalledWith(expect.objectContaining({
+      priorKnowledgeLevel: 5, learningFormats: ['exercicios'], applicationContext: 'Prova', previousBlocks,
+    }))
+  })
+
   it('repassa o aviso de 80% de uso junto com o plano', async () => {
     mockCountUserPlans.mockResolvedValueOnce(0)
     mockCheckPlansLimit.mockResolvedValueOnce({ allowed: true })
