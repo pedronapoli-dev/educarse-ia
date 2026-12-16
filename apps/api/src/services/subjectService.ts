@@ -39,14 +39,22 @@ const execFileAsync = promisify(execFile)
 const MAX_CHARS_FOR_EXTRACTOR = 50_000
 /** Abaixo disso o PDF é tratado como sem camada de texto. */
 const MIN_TEXT_LAYER_CHARS = 50
+/** pdfjs lê as páginas no processo da API: acima disso o PDF é recusado antes da leitura. */
+export const MAX_PDF_PAGES = 200
 /** OCR a 300 DPI é caro e roda no processo da API: limita o trabalho por upload. */
 export const MAX_OCR_PAGES = 20
 const OCR_COMMAND_TIMEOUT_MS = 60_000
+/** Tempo total de OCR de um upload; ao estourar, o binário em execução é encerrado. */
+export const OCR_TIME_BUDGET_MS = 240_000
+/** Uploads com OCR rodando ao mesmo tempo no processo; os excedentes são recusados, não enfileirados. */
+export const MAX_CONCURRENT_OCR_JOBS = 2
 
 export type PdfProcessingErrorCode =
   | 'PDF_SCANNED'
   | 'PDF_INVALID'
+  | 'PDF_TOO_LONG'
   | 'PDF_OCR_TOO_LONG'
+  | 'PDF_OCR_BUSY'
   | 'PDF_OCR_FAILED'
   | 'PDF_EMENTARIO_UNRECOGNIZED'
 
@@ -121,6 +129,9 @@ const readPdfPages = async (buffer: Buffer): Promise<PdfPageContent[]> => {
   const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer), standardFontDataUrl: PDFJS_STANDARD_FONTS_DIR })
   try {
     const doc = await openPdfDocument(loadingTask)
+    if (doc.numPages > MAX_PDF_PAGES) {
+      throw new PdfProcessingError('PDF_TOO_LONG', `PDF com ${doc.numPages} páginas (máximo ${MAX_PDF_PAGES}).`)
+    }
     const pages: PdfPageContent[] = []
     for (let pageNumber = 1; pageNumber <= doc.numPages; pageNumber++) {
       const page = await doc.getPage(pageNumber)
@@ -139,9 +150,30 @@ const readPdfPages = async (buffer: Buffer): Promise<PdfPageContent[]> => {
   }
 }
 
+let runningOcrJobs = 0
+
+/** Reserva uma vaga de OCR sem esperar: com todas ocupadas, recusa o upload na hora. */
+const withOcrSlot = async <T>(run: () => Promise<T>): Promise<T> => {
+  if (runningOcrJobs >= MAX_CONCURRENT_OCR_JOBS) {
+    throw new PdfProcessingError('PDF_OCR_BUSY', `${MAX_CONCURRENT_OCR_JOBS} uploads já estão em OCR.`)
+  }
+  runningOcrJobs++
+  try {
+    return await run()
+  } finally {
+    runningOcrJobs--
+  }
+}
+
 // pdftoppm renders each page to PNG at 300 DPI; tesseract OCRs with the Portuguese model.
 // Requires tesseract-ocr, tesseract-ocr-por and poppler-utils (installed via Dockerfile).
-const ocrPdfPages = async (buffer: Buffer, pageNumbers: number[]): Promise<Map<number, string>> => {
+const ocrPdfPages = (buffer: Buffer, pageNumbers: number[]): Promise<Map<number, string>> =>
+  withOcrSlot(() => runOcr(buffer, pageNumbers))
+
+const runOcr = async (buffer: Buffer, pageNumbers: number[]): Promise<Map<number, string>> => {
+  const budget = new AbortController()
+  const budgetTimer = setTimeout(() => budget.abort(), OCR_TIME_BUDGET_MS)
+  const commandOptions = { timeout: OCR_COMMAND_TIMEOUT_MS, signal: budget.signal }
   const workDirectory = await mkdtemp(path.join(os.tmpdir(), 'ementa-ocr-'))
   const pdfPath = path.join(workDirectory, 'source.pdf')
 
@@ -149,18 +181,19 @@ const ocrPdfPages = async (buffer: Buffer, pageNumbers: number[]): Promise<Map<n
     await writeFile(pdfPath, buffer)
     const pageTexts = new Map<number, string>()
     for (const pageNumber of pageNumbers) {
+      budget.signal.throwIfAborted()
       const pagePrefix = path.join(workDirectory, `page-${pageNumber}`)
       const preparedImagePath = `${pagePrefix}-prepared.png`
       await execFileAsync(
         'pdftoppm',
         ['-r', '300', '-png', '-singlefile', '-f', String(pageNumber), '-l', String(pageNumber), pdfPath, pagePrefix],
-        { timeout: OCR_COMMAND_TIMEOUT_MS },
+        commandOptions,
       )
       await prepareImageForOcr(`${pagePrefix}.png`, preparedImagePath)
       const { stdout } = await execFileAsync(
         'tesseract',
         [preparedImagePath, 'stdout', '-l', 'por', '--psm', '1'],
-        { timeout: OCR_COMMAND_TIMEOUT_MS },
+        commandOptions,
       )
       pageTexts.set(pageNumber, stdout.trim())
     }
@@ -168,6 +201,7 @@ const ocrPdfPages = async (buffer: Buffer, pageNumbers: number[]): Promise<Map<n
   } catch (error) {
     throw new PdfProcessingError('PDF_OCR_FAILED', 'Falha ao executar OCR no PDF.', { cause: error })
   } finally {
+    clearTimeout(budgetTimer)
     await rm(workDirectory, { recursive: true, force: true })
   }
 }

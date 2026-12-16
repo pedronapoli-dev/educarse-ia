@@ -12,6 +12,7 @@ import {
 import {
   completeEmentarioEntries,
   MAX_OCR_PAGES,
+  MAX_PDF_PAGES,
   parseSubjectFromText,
   parseSubjectFromPdf,
   PdfProcessingError,
@@ -42,6 +43,8 @@ const SUBJECT_PATCH_SCHEMA = {
 
 const MANUAL_TEXT_HINT = 'Você pode copiar o texto da ementa e usar a opção "Inserir texto".'
 
+const OCR_BUSY_RETRY_AFTER_SECONDS = 60
+
 const PDF_ERROR_RESPONSES: Record<PdfProcessingErrorCode, { status: number; error: string; message: string; hint: string }> = {
   PDF_SCANNED: {
     status: 422,
@@ -55,6 +58,12 @@ const PDF_ERROR_RESPONSES: Record<PdfProcessingErrorCode, { status: number; erro
     message: 'Não foi possível abrir este PDF. Ele pode estar corrompido ou protegido por senha.',
     hint: 'Remova a senha ou exporte o arquivo novamente. ' + MANUAL_TEXT_HINT,
   },
+  PDF_TOO_LONG: {
+    status: 413,
+    error: 'PDF muito longo',
+    message: `Conseguimos ler PDFs de até ${MAX_PDF_PAGES} páginas. Envie apenas as páginas das disciplinas que você quer estudar.`,
+    hint: MANUAL_TEXT_HINT,
+  },
   PDF_OCR_TOO_LONG: {
     status: 422,
     error: 'PDF escaneado muito longo',
@@ -65,6 +74,12 @@ const PDF_ERROR_RESPONSES: Record<PdfProcessingErrorCode, { status: number; erro
     status: 503,
     error: 'Leitura de PDF escaneado indisponível',
     message: 'Não conseguimos analisar este PDF escaneado agora. Tente novamente em alguns minutos.',
+    hint: MANUAL_TEXT_HINT,
+  },
+  PDF_OCR_BUSY: {
+    status: 503,
+    error: 'Leitura de PDF escaneado ocupada',
+    message: 'Muitos PDFs escaneados estão sendo analisados agora. Tente novamente em alguns minutos.',
     hint: MANUAL_TEXT_HINT,
   },
   PDF_EMENTARIO_UNRECOGNIZED: {
@@ -97,6 +112,7 @@ const sendParseOutcome = async (
 const sendPdfProcessingError = (request: FastifyRequest, reply: FastifyReply, error: PdfProcessingError) => {
   request.log.warn({ err: error, code: error.code }, 'Subject document could not be processed')
   const { status, ...body } = PDF_ERROR_RESPONSES[error.code]
+  if (error.code === 'PDF_OCR_BUSY') reply.header('Retry-After', String(OCR_BUSY_RETRY_AFTER_SECONDS))
   return reply.status(status).send({ code: error.code, ...body })
 }
 

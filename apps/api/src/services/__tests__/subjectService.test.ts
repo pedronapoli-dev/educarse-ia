@@ -11,7 +11,7 @@
  * saveSubject: mocks supabase.from('subjects') e verifica campos do insert.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { baseSubject } from '../../__tests__/helpers'
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
@@ -60,7 +60,10 @@ vi.mock('child_process', () => ({
 
 import {
   completeEmentarioEntries,
+  MAX_CONCURRENT_OCR_JOBS,
   MAX_OCR_PAGES,
+  MAX_PDF_PAGES,
+  OCR_TIME_BUDGET_MS,
   parseSubjectFromText,
   parseSubjectFromPdf,
   PdfProcessingError,
@@ -434,6 +437,109 @@ describe('parseSubjectFromPdf', () => {
     mockGenerate.mockResolvedValueOnce('[]')
     // when / then
     await expect(parseSubjectFromPdf(Buffer.from('%PDF'))).rejects.toThrow('IA retornou lista vazia de ementas')
+  })
+
+  it('recusa PDF acima do limite de páginas sem ler nenhuma página nem chamar a IA', async () => {
+    // given: um documento com páginas demais
+    const getPage = vi.fn()
+    mockGetDocument.mockReturnValueOnce({
+      promise: Promise.resolve({ numPages: MAX_PDF_PAGES + 1, getPage }),
+      destroy: async () => undefined,
+    })
+    // when / then
+    await expect(parseSubjectFromPdf(Buffer.from('%PDF'))).rejects.toMatchObject({ code: 'PDF_TOO_LONG' })
+    expect(getPage).not.toHaveBeenCalled()
+    expect(mockExecFile).not.toHaveBeenCalled()
+    expect(mockGenerate).not.toHaveBeenCalled()
+  })
+
+  it('aceita PDF exatamente no limite de páginas', async () => {
+    // given
+    mockPdfPages(Array.from({ length: MAX_PDF_PAGES }, (_, pageIndex) => ({
+      text: pageIndex === 0 ? PDF_TEXT_SINGLE : `Texto complementar da página ${pageIndex + 1} com conteúdo digital suficiente.`,
+    })))
+    mockGenerate.mockResolvedValueOnce(JSON.stringify([parsedSubject]))
+    // when / then: lido por inteiro, sem OCR
+    await expect(parseSubjectFromPdf(Buffer.from('%PDF'))).resolves.toMatchObject({ kind: 'single' })
+    expect(mockExecFile).not.toHaveBeenCalled()
+  })
+})
+
+// ── Limites do OCR ────────────────────────────────────────────────────────────
+
+describe('OCR concorrente e tempo total', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  /** OCR cujos binários só respondem quando o teste libera (ou o sinal aborta). */
+  const holdOcrCommands = () => {
+    const pendingCallbacks: ExecFileCallback[] = []
+    mockExecFile.mockImplementation((command: string, _args: string[], options: { signal?: AbortSignal }, callback: ExecFileCallback) => {
+      options.signal?.addEventListener('abort', () => {
+        callback(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }))
+      })
+      pendingCallbacks.push(error => callback(error, { stdout: command === 'tesseract' ? PDF_TEXT_SINGLE : '', stderr: '' }))
+    })
+    const releaseAll = async () => {
+      // Cada página roda pdftoppm e depois tesseract: libera até não sobrar nenhum comando.
+      for (let round = 0; round < 10; round++) {
+        pendingCallbacks.splice(0).forEach(callback => callback(null))
+        await new Promise(resolve => setImmediate(resolve))
+      }
+    }
+    return { pendingCallbacks, releaseAll }
+  }
+
+  it('recusa na hora o OCR além do limite de uploads simultâneos e libera a vaga ao terminar', async () => {
+    // given: as vagas de OCR ocupadas por uploads ainda em andamento
+    const { pendingCallbacks, releaseAll } = holdOcrCommands()
+    const runningUploads = Array.from({ length: MAX_CONCURRENT_OCR_JOBS }, () => {
+      mockPdfText('')
+      mockGenerate.mockResolvedValueOnce(JSON.stringify([parsedSubject]))
+      return parseSubjectFromPdf(Buffer.from('%PDF'))
+    })
+    await vi.waitFor(() => expect(pendingCallbacks).toHaveLength(MAX_CONCURRENT_OCR_JOBS))
+
+    // when: chega mais um PDF escaneado
+    mockPdfText('')
+    const extraUpload = parseSubjectFromPdf(Buffer.from('%PDF'))
+
+    // then: é recusado sem rodar nenhum binário e sem esperar vaga
+    await expect(extraUpload).rejects.toMatchObject({ code: 'PDF_OCR_BUSY' })
+    expect(mockExecFile).toHaveBeenCalledTimes(MAX_CONCURRENT_OCR_JOBS)
+
+    // and: quando os uploads terminam, a vaga volta
+    await releaseAll()
+    await Promise.all(runningUploads)
+    mockOcrOutput(PDF_TEXT_SINGLE)
+    mockPdfText('')
+    mockGenerate.mockResolvedValueOnce(JSON.stringify([parsedSubject]))
+    await expect(parseSubjectFromPdf(Buffer.from('%PDF'))).resolves.toMatchObject({ kind: 'single' })
+  })
+
+  it('libera a vaga quando o OCR falha', async () => {
+    // given: falhas seguidas, mais do que o número de vagas
+    mockExecFile.mockImplementation((_command: string, _args: string[], _options: unknown, callback: ExecFileCallback) => {
+      callback(new Error('tesseract crashed'))
+    })
+    for (let attempt = 0; attempt <= MAX_CONCURRENT_OCR_JOBS; attempt++) {
+      mockPdfText('')
+      // when / then: cada tentativa falha como OCR, nunca como "ocupado"
+      await expect(parseSubjectFromPdf(Buffer.from('%PDF'))).rejects.toMatchObject({ code: 'PDF_OCR_FAILED' })
+    }
+  })
+
+  it('interrompe o OCR que passa do tempo total por upload', async () => {
+    // given: binários que nunca respondem
+    vi.useFakeTimers()
+    holdOcrCommands()
+    mockPdfText('')
+    const upload = parseSubjectFromPdf(Buffer.from('%PDF'))
+    const outcome = expect(upload).rejects.toMatchObject({ code: 'PDF_OCR_FAILED' })
+    // when
+    await vi.advanceTimersByTimeAsync(OCR_TIME_BUDGET_MS)
+    // then
+    await outcome
+    expect(mockGenerate).not.toHaveBeenCalled()
   })
 })
 
