@@ -22,12 +22,15 @@ interface FakeSession {
   subscription: string | null
   metadata: Record<string, string>
   priceId: string
+  allowedPaymentMethodTypes: string[] | null
 }
 
 interface CreateSessionParams {
   customer?: string
   metadata: Record<string, string>
   line_items: { price: string }[]
+  allowed_payment_method_types?: string[]
+  payment_method_types?: unknown
 }
 
 const missing = (id: string) =>
@@ -109,12 +112,18 @@ const createFakeStripe = () => {
     },
     checkout: {
       sessions: {
-        create: async ({ customer, metadata, line_items }: CreateSessionParams) => {
+        create: async (params: CreateSessionParams) => {
           await call('checkout.sessions.create')
+          // API 2026-09-30.endive and later answer 400 to this parameter
+          if (params.payment_method_types !== undefined) {
+            throw Object.assign(new Error('Received unknown parameter: payment_method_types'), { code: 'parameter_unknown' })
+          }
+          const { customer, metadata, line_items, allowed_payment_method_types } = params
           const id = nextId('cs')
           const session: FakeSession = {
             id, customer: customer ?? null, status: 'open', created: Math.floor(Date.now() / 1000),
             url: `https://checkout.stripe.com/${id}`, subscription: null, metadata, priceId: line_items[0].price,
+            allowedPaymentMethodTypes: allowed_payment_method_types ?? null,
           }
           sessions.set(id, session)
           return { ...session }
@@ -182,7 +191,8 @@ export const fakeStripe = createFakeStripe()
 
 /** Para `vi.mock('stripe', ...)`. A verificação de assinatura do webhook continua sendo a real. */
 export const mockStripeModule = async (importOriginal: () => Promise<unknown>) => {
-  const { default: RealStripe } = await importOriginal() as typeof import('stripe')
+  // stripe ships CommonJS types (`export =`); Vitest exposes that export as the namespace's default.
+  const { default: RealStripe } = await importOriginal() as { default: typeof import('stripe') }
   const FakeStripe = function () { return { ...fakeStripe.client, webhooks: RealStripe.webhooks } }
   return { default: Object.assign(FakeStripe, { webhooks: RealStripe.webhooks }) }
 }

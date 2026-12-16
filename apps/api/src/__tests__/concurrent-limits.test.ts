@@ -14,7 +14,8 @@ const { mockCreateMessage } = vi.hoisted(() => ({ mockCreateMessage: vi.fn() }))
 
 vi.mock('@anthropic-ai/sdk', () => ({
   default: class {
-    messages = { create: mockCreateMessage }
+    // Only the streaming path exists: a non-streaming create() call fails the test.
+    messages = { stream: (params: unknown) => ({ finalMessage: () => mockCreateMessage(params) }) }
   },
 }))
 

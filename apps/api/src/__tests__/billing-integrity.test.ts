@@ -96,6 +96,12 @@ describe('cobrança e plano do aluno', () => {
       expect(await readUser()).toEqual({ plan: 'basic', stripe_customer_id: session!.customer })
     })
 
+    it('a página de checkout aceita só cartão', async () => {
+      await checkout('basic')
+
+      expect(fake.openSessions().map(session => session.allowedPaymentMethodTypes)).toEqual([['card']])
+    })
+
     it('duas abas abertas não viram duas assinaturas', async () => {
       const firstTab = (await checkout('basic')).json().url
       const secondTab = (await checkout('pro')).json().url

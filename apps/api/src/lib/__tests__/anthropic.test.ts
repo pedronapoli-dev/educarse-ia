@@ -19,7 +19,10 @@ const { mockCreate } = vi.hoisted(() => ({
 
 vi.mock('@anthropic-ai/sdk', () => ({
   default: class MockAnthropic {
-    messages = { create: mockCreate }
+    // Only the streaming path exists: a non-streaming create() call fails the test.
+    messages = {
+      stream: (params: unknown, options?: unknown) => ({ finalMessage: () => mockCreate(params, options) }),
+    }
   },
 }))
 
@@ -152,7 +155,17 @@ describe('generate', () => {
     // when
     await generate('system', 'user', 512)
     // then
-    expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ max_tokens: 512 }))
+    expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ max_tokens: 512 }), undefined)
+  })
+
+  it('gera planos longos (60k max_tokens) por streaming e devolve o texto final', async () => {
+    // given
+    mockCreate.mockResolvedValueOnce(textResponse('{"title":"Plano"}'))
+    // when
+    const result = await generate('system', 'user', 60_000)
+    // then
+    expect(result).toBe('{"title":"Plano"}')
+    expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ max_tokens: 60_000 }), undefined)
   })
 })
 
@@ -175,14 +188,14 @@ describe('generateFromPdf', () => {
     expect(content[1]).toMatchObject({ type: 'text', text: 'user' })
   })
 
-  it('passa o header anthropic-beta para habilitar PDFs', async () => {
+  it('envia o PDF sem header beta (o suporte a PDF não é mais beta)', async () => {
     // given
     mockCreate.mockResolvedValueOnce(textResponse('[]'))
     // when
     await generateFromPdf('system', 'user', 'base64data')
     // then
     const [, options] = mockCreate.mock.calls[0]
-    expect(options?.headers).toMatchObject({ 'anthropic-beta': 'pdfs-2024-09-25' })
+    expect(options).toBeUndefined()
   })
 
   it('retorna o texto stripado de code fences', async () => {
@@ -213,7 +226,7 @@ describe('generateFromPdf', () => {
     // then
     expect(mockCreate).toHaveBeenCalledWith(
       expect.objectContaining({ max_tokens: 1024 }),
-      expect.anything()
+      undefined
     )
   })
 })

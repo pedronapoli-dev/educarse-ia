@@ -39,6 +39,19 @@ const JWKS_MAX_AGE_MS = 10 * 60_000
 
 const SUPABASE_AUDIENCE = 'authenticated'
 
+export type SigningKeyErrorCode = 'JWT_MISSING_KID' | 'JWT_UNKNOWN_KID' | 'JWT_ALGORITHM_MISMATCH'
+
+/** A token whose header does not match any published key. The code is logged as the rejection reason. */
+export class SigningKeyError extends Error {
+  readonly code: SigningKeyErrorCode
+
+  constructor(code: SigningKeyErrorCode, message: string) {
+    super(message)
+    this.name = 'SigningKeyError'
+    this.code = code
+  }
+}
+
 const detectAlgorithm = (key: PublishedKey): SigningAlgorithm | null => {
   if (key.kty === 'EC' && key.crv === 'P-256' && (key.alg ?? 'ES256') === 'ES256') return 'ES256'
   if (key.kty === 'RSA' && (key.alg ?? 'RS256') === 'RS256') return 'RS256'
@@ -100,11 +113,11 @@ const supabaseJwtPluginFn: FastifyPluginAsync<SupabaseJwtPluginOptions> = async 
   // Cast is required because TypeScript resolves fast-jwt's 1-arg KeyFetcher first.
   const secret = (async (_request: unknown, token: JwtTokenOrHeader) => {
     const { alg, kid } = token.header
-    if (!kid) throw new Error('Token sem kid')
+    if (!kid) throw new SigningKeyError('JWT_MISSING_KID', 'Token sem kid')
 
     const key = await resolveKey(kid)
-    if (!key) throw new Error('Chave de assinatura desconhecida')
-    if (key.algorithm !== alg) throw new Error(`Algoritmo ${alg} não corresponde à chave ${kid}`)
+    if (!key) throw new SigningKeyError('JWT_UNKNOWN_KID', 'Chave de assinatura desconhecida')
+    if (key.algorithm !== alg) throw new SigningKeyError('JWT_ALGORITHM_MISMATCH', `Algoritmo ${alg} não corresponde à chave ${kid}`)
     return key.pem
   }) as FastifyJWTOptions['secret']
 

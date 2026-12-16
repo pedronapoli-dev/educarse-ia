@@ -64,6 +64,9 @@ jobs:
       - name: Start Supabase local stack
         uses: ./.github/actions/setup-supabase
 
+      - name: Run database tests (pgTAP)
+        run: supabase test db
+
       - run: npm ci
 
       - run: npm run build --workspace=packages/types

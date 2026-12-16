@@ -6,7 +6,7 @@
 
 **educar-se-ia** — AI-powered study plan generator. Turborepo monorepo with:
 - `apps/web/` — Next.js 16 (App Router, React 18, Tailwind 3.4, Supabase SSR)
-- `apps/api/` — Fastify 5.8 (Node.js 20+, @fastify/jwt, Zod)
+- `apps/api/` — Fastify 5.8 (Node.js 24+, @fastify/jwt, JSON Schema validation)
 - `packages/types/` — Shared TypeScript types (single source of truth)
 - `packages/config/` — Shared configuration
 
