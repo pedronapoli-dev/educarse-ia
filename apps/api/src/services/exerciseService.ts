@@ -1,19 +1,8 @@
-import { generate, parseJsonResponse } from '../lib/anthropic'
+import { generate } from '../lib/anthropic'
+import { parseGeneratedExercises } from '../lib/ai-output'
 import { supabase } from '../lib/supabase'
-import { GENERATE_EXERCISES_SYSTEM, generateExercisesPrompt } from '../lib/prompts'
+import { DEFAULT_EXERCISE_COUNT, GENERATE_EXERCISES_SYSTEM, generateExercisesPrompt } from '../lib/prompts'
 import type { Exercise } from '@educarseia/types'
-
-interface ParsedExercise {
-  question:         string
-  options:          { key: string; text: string }[]
-  answer:           string
-  explanation?:     string
-  type?:            string
-  bloom_level?:     string
-  scaffolded_hint?: string
-}
-
-const VALID_TYPES = new Set(['conceitual', 'aplicacao', 'analise', 'metacognitiva'])
 
 export const generateAndSaveExercises = async (params: {
   userId: string; planId: string; topic: string
@@ -25,19 +14,14 @@ export const generateAndSaveExercises = async (params: {
     generateExercisesPrompt({ topic: params.topic, subjectName: params.subjectName, course: params.course, count: params.count, bloomLevel: params.bloomLevel, planPhase: params.planPhase }),
     2048
   )
-  const raw = parseJsonResponse<unknown[]>(response, 'exercícios')
-  if (!Array.isArray(raw)) throw new Error('Falha ao gerar exercícios. Tente novamente.')
+  // Checked before saving: a malformed list is a 502 and the AI call is not refunded (it was billed).
+  const exercises = parseGeneratedExercises(response, { maxCount: params.count ?? DEFAULT_EXERCISE_COUNT })
 
-  const rows = (raw as ParsedExercise[]).map((e) => ({
-    user_id:         params.userId,
-    plan_id:         params.planId,
-    topic:           params.topic,
-    question:        e.question,
-    options:         e.options ?? [],
-    answer:          e.answer ?? '',
-    explanation:     e.explanation ?? '',
-    type:            VALID_TYPES.has(e.type ?? '') ? e.type! : 'conceitual',
-    scaffolded_hint: e.scaffolded_hint ?? null,
+  const rows = exercises.map((exercise) => ({
+    user_id: params.userId,
+    plan_id: params.planId,
+    topic:   params.topic,
+    ...exercise,
   }))
   const { data, error } = await supabase.from('exercises').insert(rows).select()
   if (error) throw error

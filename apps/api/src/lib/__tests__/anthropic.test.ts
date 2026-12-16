@@ -75,16 +75,17 @@ describe('parseJsonResponse', () => {
     expect(result[0].id).toBe(1)
   })
 
-  it('lança erro com mensagem em português quando o JSON é inválido', () => {
+  it('lança AiResponseError 502 (invalid) quando o JSON é inválido', () => {
     // given
     const invalid = 'isso não é json {'
     // when / then
+    expect(() => parseJsonResponse(invalid, 'diagnóstico')).toThrow(AiResponseError)
     expect(() => parseJsonResponse(invalid, 'diagnóstico'))
-      .toThrow('Falha ao parsear diagnóstico da IA. Tente novamente.')
+      .toThrow(expect.objectContaining({ statusCode: 502, failure: 'invalid' }))
   })
 
-  it('lança erro quando a string está vazia', () => {
-    expect(() => parseJsonResponse('', 'plano')).toThrow('Falha ao parsear plano da IA')
+  it('lança AiResponseError quando a string está vazia', () => {
+    expect(() => parseJsonResponse('', 'plano')).toThrow(AiResponseError)
   })
 })
 

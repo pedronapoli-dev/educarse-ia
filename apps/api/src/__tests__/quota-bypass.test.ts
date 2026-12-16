@@ -34,7 +34,9 @@ const aiMessage = (text: string) => ({
 })
 
 const AI_SUBJECT = aiMessage(JSON.stringify({ name: 'Cálculo I', topics: ['Limites'], bibliography: [], prerequisites: [] }))
-const AI_PLAN = aiMessage(JSON.stringify({ title: 'Plano', total_weeks: 1, schedule: [{ week: 1, days: [{ day: 1, topic: 'Limites' }] }] }))
+const AI_PLAN = aiMessage(JSON.stringify({ title: 'Plano', total_weeks: 1, schedule: [{ week: 1, focus: 'Limites', days: [
+  { day: 1, topic: 'Limites', duration_minutes: 60, type: 'teoria', priority: 'alta', completed: false },
+] }] }))
 
 const SUBJECT_TEXT = 'DISCIPLINA\nCálculo I\nEMENTA\nLimites, derivadas e integrais de funções reais.'
 
@@ -66,6 +68,12 @@ describe('cota mensal de IA', () => {
   }
 
   const readCalls = async () => (await readUsage()).api_calls_this_month
+
+  const countPlans = async (): Promise<number> => {
+    const { count, error } = await admin.from('plans').select('id', { count: 'exact', head: true }).eq('user_id', userId)
+    if (error) throw new Error(`Falha ao contar planos: ${error.message}`)
+    return count ?? 0
+  }
 
   const seedUsage = async (calls: number, resetAt: string | null = new Date(Date.now() + 24 * HOUR_MS).toISOString()) => {
     const { error } = await admin
@@ -202,8 +210,18 @@ describe('cota mensal de IA', () => {
 
       const response = await postPlan()
 
-      expect(response.statusCode).toBe(500)
+      expect(response.statusCode).toBe(502)
       expect(await readCalls()).toBe(1)
+    })
+
+    it('não estorna nem grava quando o plano da IA vem sem os campos que a tela usa', async () => {
+      mockCreateMessage.mockResolvedValueOnce(aiMessage(JSON.stringify({ title: 'Plano', total_weeks: 1, schedule: [{ week: 1 }] })))
+
+      const response = await postPlan()
+
+      expect(response.statusCode).toBe(502)
+      expect(await readCalls()).toBe(1)
+      expect(await countPlans()).toBe(0)
     })
 
     it('estorna quando a IA está fora do ar', async () => {

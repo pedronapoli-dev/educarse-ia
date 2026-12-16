@@ -5,7 +5,7 @@ import { generatePlanPrompt } from '../lib/prompts'
 import { routeSkill, inferStudentLevel, inferUrgency } from '../lib/skillRouter'
 import { calculateReviewSchedule } from '../lib/mcp/spacedRepTools'
 import { searchYoutubeEducation }  from '../lib/mcp/resourceTools'
-import type { ScheduleWeek } from '@educarseia/types'
+import { parseGeneratedPlan } from '../lib/ai-output'
 
 export interface PlanInput {
   userId:               string
@@ -106,16 +106,8 @@ export async function generateAndSavePlan(input: PlanInput) {
 
   const response = await generate(systemPrompt, userPrompt, maxTokens)
 
-  let generatedPlan: { title: string; total_weeks: number; schedule: ScheduleWeek[] }
-  try { generatedPlan = JSON.parse(response) }
-  catch { throw new Error('Falha ao parsear plano da IA. Tente novamente.') }
-
-  // Normalize week and day numbers — LLM occasionally produces duplicates
-  generatedPlan.schedule = generatedPlan.schedule.map((week, weekIndex) => ({
-    ...week,
-    week: weekIndex + 1,
-    days: week.days.map((day, dayIndex) => ({ ...day, day: dayIndex + 1 })),
-  }))
+  // Checked before saving: a malformed plan is a 502 and the AI call is not refunded (it was billed).
+  const generatedPlan = parseGeneratedPlan(response, { maxWeeks: totalWeeks, maxDaysPerWeek: input.daysPerWeek })
 
   // A contagem e a gravação acontecem juntas no Postgres: a verificação feita antes da
   // IA não segura requisições simultâneas do mesmo aluno.

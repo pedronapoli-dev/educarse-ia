@@ -4,7 +4,7 @@
  * generateAndSavePlan: mocks supabase (subjects lookup + create_plan_within_limit rpc),
  * generate(), calculateReviewSchedule, and searchYoutubeEducation. Tests cover
  * subject-not-found, successful plan creation, SM-2 and YouTube enrichments,
- * JSON parse failure, schedule normalization (1-based indices), DB error and
+ * invalid or malformed model output (502, nothing saved), schedule normalization (1-based indices), DB error and
  * the plan limit reached at write time.
  * completeSession: mocks the complete_study_session rpc. Tests cover the call
  * contract, the outcomes it passes on and DB errors. Schedule, progress and
@@ -166,13 +166,39 @@ describe('generateAndSavePlan', () => {
     expect(userPrompt).toContain('Cálculo para Engenharia')
   })
 
-  it('lança erro quando a IA retorna JSON inválido para o plano', async () => {
+  it('lança AiResponseError 502 sem gravar nada quando a IA retorna JSON inválido', async () => {
     // given
     mockChain.single = vi.fn().mockResolvedValueOnce({ data: baseSubject, error: null })
     mockGenerate.mockResolvedValueOnce('isto não é json')
     // when / then
     await expect(generateAndSavePlan(basePlanInput))
-      .rejects.toThrow('Falha ao parsear plano da IA. Tente novamente.')
+      .rejects.toMatchObject({ name: 'AiResponseError', statusCode: 502, failure: 'invalid' })
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['sem schedule',          { title: 'Plano', total_weeks: 1 }],
+    ['com semana sem days',   { ...generatedPlan, schedule: [{ week: 1, focus: 'Limites' }] }],
+    ['com sessão sem tópico', { ...generatedPlan, schedule: [{ week: 1, focus: 'Limites', days: [{ day: 1, duration_minutes: 60, type: 'teoria', priority: 'alta' }] }] }],
+  ])('lança AiResponseError 502 sem gravar nada quando o plano da IA vem %s', async (_label, malformedPlan) => {
+    // given
+    mockChain.single = vi.fn().mockResolvedValueOnce({ data: baseSubject, error: null })
+    mockGenerate.mockResolvedValueOnce(JSON.stringify(malformedPlan))
+    // when / then
+    await expect(generateAndSavePlan(basePlanInput))
+      .rejects.toMatchObject({ name: 'AiResponseError', statusCode: 502, failure: 'invalid' })
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
+
+  it('grava total_weeks igual ao número de semanas do cronograma', async () => {
+    // given: a IA diz 4 semanas mas devolve 1
+    mockChain.single = vi.fn().mockResolvedValueOnce({ data: baseSubject, error: null })
+    mockCreatePlan.mockResolvedValueOnce({ data: basePlan, error: null })
+    mockGenerate.mockResolvedValueOnce(JSON.stringify(generatedPlan))
+    // when
+    await generateAndSavePlan(basePlanInput)
+    // then
+    expect(mockRpc).toHaveBeenCalledWith('create_plan_within_limit', expect.objectContaining({ p_total_weeks: 1 }))
   })
 
   it('lança erro quando o insert do plano no banco falha', async () => {

@@ -1,27 +1,12 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { recordBilledResponse } from './ai-billing'
+import { AiResponseError } from './ai-response-error'
 import { supabase } from './supabase'
 
 export const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY! })
 export const MODEL = 'claude-sonnet-4-6'
 
-export type AiResponseFailure = 'truncated' | 'refused' | 'unexpected'
-
-const AI_FAILURE_MESSAGES: Record<AiResponseFailure, string> = {
-  truncated:  'A resposta da IA ficou incompleta. Tente novamente.',
-  refused:    'A IA não conseguiu processar este pedido. Revise o conteúdo e tente novamente.',
-  unexpected: 'Resposta inesperada da IA. Tente novamente.',
-}
-
-// Upstream failure: surfaced as 502 so clients can tell it apart from a bug in this API.
-export class AiResponseError extends Error {
-  readonly statusCode = 502
-
-  constructor(readonly failure: AiResponseFailure, readonly stopReason: string | null) {
-    super(AI_FAILURE_MESSAGES[failure])
-    this.name = 'AiResponseError'
-  }
-}
+export { AiResponseError, type AiResponseFailure } from './ai-response-error'
 
 // The installed SDK types predate the `refusal` stop reason, so compare as a plain string.
 const assertUsableStopReason = (label: string, stopReason: string | null): void => {
@@ -71,7 +56,10 @@ export const generateFromPdf = async (
 
 export const parseJsonResponse = <T>(response: string, label: string): T => {
   try { return JSON.parse(response) as T }
-  catch { throw new Error(`Falha ao parsear ${label} da IA. Tente novamente.`) }
+  catch {
+    console.warn(`[AI] ${label} — response is not valid JSON`)
+    throw new AiResponseError('invalid', null)
+  }
 }
 
 export const generate = async (

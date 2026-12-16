@@ -79,12 +79,35 @@ describe('generateAndSaveExercises', () => {
     expect(result).toEqual([savedExercise])
   })
 
-  it('lança erro quando a IA retorna um objeto em vez de array', async () => {
+  it('lança AiResponseError 502 sem gravar nada quando a IA retorna um objeto em vez de array', async () => {
     // given
     mockGenerate.mockResolvedValueOnce(JSON.stringify({ not: 'an array' }))
     // when / then
     await expect(generateAndSaveExercises(baseParams))
-      .rejects.toThrow('Falha ao gerar exercícios. Tente novamente.')
+      .rejects.toMatchObject({ name: 'AiResponseError', statusCode: 502, failure: 'invalid' })
+    expect(mockFrom).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['sem alternativas',             { ...rawExercise, options: null }],
+    ['com gabarito fora das opções', { ...rawExercise, answer: 'd' }],
+    ['sem enunciado',                { ...rawExercise, question: undefined }],
+  ])('lança AiResponseError 502 sem gravar nada quando a questão vem %s', async (_label, malformed) => {
+    // given
+    mockGenerate.mockResolvedValueOnce(JSON.stringify([malformed]))
+    // when / then
+    await expect(generateAndSaveExercises(baseParams))
+      .rejects.toMatchObject({ name: 'AiResponseError', statusCode: 502, failure: 'invalid' })
+    expect(mockFrom).not.toHaveBeenCalled()
+  })
+
+  it('recusa mais questões que as pedidas', async () => {
+    // given: pediu 1, veio 2
+    mockGenerate.mockResolvedValueOnce(JSON.stringify([rawExercise, rawExercise]))
+    // when / then
+    await expect(generateAndSaveExercises({ ...baseParams, count: 1 }))
+      .rejects.toMatchObject({ name: 'AiResponseError', failure: 'invalid' })
+    expect(mockFrom).not.toHaveBeenCalled()
   })
 
   it('normaliza tipo inválido para `conceitual`', async () => {
