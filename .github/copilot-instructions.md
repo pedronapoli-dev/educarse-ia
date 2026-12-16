@@ -1,6 +1,6 @@
-# educar-se-ia — Project Instructions & State
+# educar-se-ia — Project Instructions
 
-> Single source of truth for all AI-assisted development. Updated 2026-06-08.
+> Project rules for AI-assisted development. The canonical, current version is `.claude/CLAUDE.md`.
 
 ## Project
 
@@ -12,86 +12,10 @@
 
 ```
 apps/web/          → @educarseia/web (Next.js App Router, React 18, Tailwind 3.4)
-apps/api/          → @educarseia/api (Fastify 5.8, Zod, @fastify/jwt)
+apps/api/          → @educarseia/api (Fastify 5.8, @fastify/jwt)
 packages/types/    → @educarseia/types (shared types — single source of truth)
 packages/config/   → shared configuration (tsconfig presets only for now)
 ```
-
-## Current State (what's built)
-
-### Backend — apps/api/src/
-
-**Server (server.ts):** Fastify with CORS, multipart (10MB), JWT (JWKS from Supabase, supports ES256 + RS256), rate limiting (60/min). Health check at `/health`.
-
-**Routes:**
-- `POST /api/subjects/upload` — PDF upload → text extraction → AI parse → save
-- `POST /api/subjects/text` — Raw text → AI parse → save
-- `GET|PATCH|DELETE /api/subjects/:id` — CRUD
-- `POST /api/plans` — Generate study plan (accepts student_profile, enable_sm2, enable_youtube)
-- `GET /api/plans` — List plans (with subjects join)
-- `GET /api/plans/:id` — Plan detail (with subjects join)
-- `PATCH /api/plans/:id/session` — Mark day complete (week + day)
-- `DELETE /api/plans/:id`
-- `POST /api/exercises/generate` — Generate exercises (bloom_level, plan_phase aware)
-- `GET /api/exercises?plan_id=` — List exercises
-- `PATCH /api/exercises/:id/answer` — Answer exercise
-- `POST /api/skills/diagnose` — Pedagogical diagnostic (ZDP, prerequisites, risk topics)
-- `POST /api/skills/checkin` — Weekly progress evaluation
-- `POST /api/skills/recalibrate` — Plan recalibration when blocked
-
-**Services:** subjectService (PDF extract + AI parse), planService (generate + complete session), exerciseService (generate + answer), diagnoseService, checkinService, recalibrateService.
-
-**AI System (lib/):**
-- `anthropic.ts` — generate() and generateWithTools() (agentic tool_use loop), model: `claude-sonnet-4-6`
-- `prompts.ts` (v3.0.0) — All system/user prompts with pedagogical examples
-- `skillRouter.ts` — Routes to prompt variant based on (studentLevel, urgency, planPhase, performanceTrend). Variants: foundation-first, mastery-refinement, intensive-review, standard, recovery, acceleration.
-
-**MCP Tools (lib/mcp/):** Internal TypeScript functions exposed to Claude via tool_use API:
-- `supabaseTools.ts` — get_student_progress, get_spaced_review_status, get_plan_context
-- `spacedRepTools.ts` — SM-2 algorithm (calculate_review_schedule, get_next_reviews_due) — pure computation
-- `resourceTools.ts` — search_youtube_education (YouTube Data API v3, graceful degradation if no key)
-- `registry.ts` — Central dispatcher
-
-### Frontend — apps/web/src/
-
-**Pages:**
-- `/login` — Email/password auth with Supabase
-- `/dashboard` — Plan list with stats, empty state
-- `/plan/new` — 5-step wizard: Upload → Confirm (editable metadata) → Profile (knowledge level, formats, context, blocks) → Configure (hours, days, exam date) → Generating
-- `/plan/[id]` — Plan detail with week navigation, session completion, exercise/checkin/recalibrate flows
-
-**Components:**
-- `DayItem` — Study session card with complete toggle, badges (type/priority/bloom), mastery criteria, review chain, tip, practice button
-- `CheckinCard` — Weekly check-in form + results (trend, progress, action rationale)
-- `ExerciseModal` — Exercise generation/display with scaffolded hints, answer feedback
-- `RecalibrateModal` — "I'm stuck" flow: block type → topic → AI recalibration results
-- `BloomBadge` + `BloomDistribution` — Bloom level visualization
-- `Navbar` — Header with nav + logout
-
-**Error handling:** `error.tsx` (route-level) and `global-error.tsx` (root-level) error boundaries.
-
-**Lib:** Typed API client (api.ts), Supabase clients (browser + server), middleware (auth guard), constants (UI labels/config), useAsyncAction hook.
-
-### Database (Supabase)
-
-Tables (all RLS-protected): users, subjects, plans, exercises, study_sessions.
-Triggers: auto updated_at, auto profile creation on signup.
-RPC: increment_plans_count.
-Key: plans.schedule stores full ScheduleWeek[] as JSONB; completions tracked in both study_sessions table AND schedule JSONB.
-Migration 003: `application_context` column on plans (run `apps/api/src/lib/migrations/003_plans_application_context.sql`).
-
-### Shared Types (packages/types/src/index.ts)
-
-~200 lines covering: User, Subject, ParsedSubject, Plan (with application_context), ScheduleWeek, ScheduleDay, BloomLevel, ScaffoldingLevel, StudentProfile, DiagnosticResult, PlanCheckin, RecalibrateResult, Exercise, StudySession, SkillRoute, RoutingContext, and all union types.
-
-## Known Gaps & Incomplete Features
-
-1. **Stripe checkout flow missing** — Webhook route exists, env vars defined, but no checkout UI or billing page.
-2. **No landing page** — `/` redirects to /dashboard.
-3. **packages/prompts not used** — API has its own prompts.ts; shared package is a stale duplicate.
-4. **No tests** — Zero test files.
-5. **Checkin/Recalibrate cooldowns not enforced** — Comments say "Phase 2: DB" but nothing implemented.
-6. **Migration 003 not yet applied** — Run `003_plans_application_context.sql` in Supabase SQL Editor.
 
 ## Design Decisions to Preserve
 
@@ -100,7 +24,7 @@ Migration 003: `application_context` column on plans (run `apps/api/src/lib/migr
 - **SM-2 is pre-computed:** Injected into prompt context BEFORE generation, not called by Claude during.
 - **Phase 1 vs Phase 2:** checkin/recalibrate support manual data (no plan_id) AND MCP-backed (with plan_id).
 - **Schedule is denormalized JSONB:** Full plan schedule in plans.schedule. Completions tracked in BOTH study_sessions table AND JSONB.
-- **Free tier:** 2 plans max, enforced in POST /api/plans.
+- **Limit enforcement:** Always use `checkPlansLimit()` / `checkAndIncrementApiCall()` from `lib/limits.ts`. Return 402 with `LimitedResponse` shape.
 
 ## Rules
 
@@ -168,11 +92,7 @@ npm run lint         # lint all packages
 
 ## Environment Variables
 
-### apps/api/.env
-SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY, ANTHROPIC_API_KEY, JWT_SECRET, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_ID_PRO, FRONTEND_URL, YOUTUBE_API_KEY (optional), PORT (default 3001)
-
-### apps/web/.env.local
-NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, NEXT_PUBLIC_API_URL, NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY
+See `apps/api/.env.example` and `apps/web/.env.example`.
 
 ## Deploy Targets
 - Web: Vercel (root: apps/web)

@@ -38,18 +38,32 @@ const signToken = (key: SigningKey, claims: Record<string, unknown> = {}, header
   return `${signingInput}.${signature.toString('base64url')}`
 }
 
+interface LogLine {
+  level: number
+  msg: string
+  reason?: string
+}
+
+const PINO_INFO = 30
+const PINO_ERROR = 50
+
 describe('supabaseJwtPlugin', () => {
   let app: FastifyInstance
   let publishedKeys: SigningKey[]
   let fetchJwks: Mock<typeof fetch>
+  let consoleError: Mock<typeof console.error>
+  let logLines: LogLine[]
 
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
-    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    logLines = []
     publishedKeys = [createSigningKey()]
     fetchJwks = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ keys: publishedKeys.map(key => key.jwk) })))
 
-    app = Fastify({ logger: false })
+    app = Fastify({
+      logger: { level: 'debug', stream: { write: (line: string) => { logLines.push(JSON.parse(line) as LogLine) } } },
+    })
     await app.register(supabaseJwtPlugin, { supabaseUrl: SUPABASE_URL, apiKey: 'anon-key', fetchJwks })
     await app.register(authPlugin)
     app.get('/me', { preHandler: [app.authenticate] }, async request => ({ userId: getUserId(request) }))
@@ -129,5 +143,47 @@ describe('supabaseJwtPlugin', () => {
     fetchJwks.mockResolvedValueOnce(new Response('indisponível', { status: 503 }))
 
     expect((await callWith(signToken(publishedKeys[0]))).statusCode).toBe(401)
+  })
+
+  describe('log de tokens recusados', () => {
+    const authFailureLines = () => logLines.filter(line => line.msg === 'Token recusado')
+
+    const expectInfoLog = (reason: string) => {
+      expect(authFailureLines()).toEqual([expect.objectContaining({ level: PINO_INFO, reason })])
+      expect(logLines.filter(line => line.level >= PINO_ERROR)).toEqual([])
+      expect(consoleError).not.toHaveBeenCalled()
+    }
+
+    it('registra token expirado como info, com o motivo', async () => {
+      const pastSeconds = Math.floor(Date.now() / 1000) - 7200
+      await callWith(signToken(publishedKeys[0], { iat: pastSeconds, exp: pastSeconds + 3600 }))
+
+      expectInfoLog('FST_JWT_AUTHORIZATION_TOKEN_EXPIRED')
+    })
+
+    it('registra pedido sem Authorization como info, com o motivo', async () => {
+      await app.inject({ method: 'GET', url: '/me' })
+
+      expectInfoLog('FST_JWT_NO_AUTHORIZATION_IN_HEADER')
+    })
+
+    it('registra kid desconhecido como info, com o motivo', async () => {
+      await callWith(signToken(createSigningKey()))
+
+      expectInfoLog('JWT_UNKNOWN_KID')
+    })
+
+    it('registra token sem kid como info, com o motivo', async () => {
+      await callWith(signToken(publishedKeys[0], {}, { kid: undefined }))
+
+      expectInfoLog('JWT_MISSING_KID')
+    })
+
+    it('mantém a falha ao buscar o JWKS como erro', async () => {
+      fetchJwks.mockResolvedValueOnce(new Response('indisponível', { status: 503 }))
+      await callWith(signToken(publishedKeys[0]))
+
+      expect(consoleError).toHaveBeenCalledWith('[auth] JWKS indisponível:', expect.stringContaining('503'))
+    })
   })
 })

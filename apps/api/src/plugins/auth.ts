@@ -16,10 +16,23 @@ declare module 'fastify' {
 
 export const getUserId = (request: FastifyRequest): string => request.user.sub
 
+const UNKNOWN_REASON = 'UNKNOWN'
+
+const failureReason = (error: unknown): string => {
+  if (typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string') return error.code
+  return UNKNOWN_REASON
+}
+
 const authPluginFn: FastifyPluginAsync = async (fastify) => {
   fastify.decorate('authenticate', async (request: FastifyRequest, reply: FastifyReply) => {
-    try { await request.jwtVerify() }
-    catch (err) { reply.status(401).send({ error: 'Não autorizado' }); console.error('JWT Error:', err) }
+    try {
+      await request.jwtVerify()
+    } catch (error) {
+      // Missing, expired or forged tokens are ordinary traffic, not server faults.
+      // JWKS outages are logged as errors where the keys are fetched (supabase-jwt.ts).
+      request.log.info({ reason: failureReason(error) }, 'Token recusado')
+      return reply.status(401).send({ error: 'Não autorizado' })
+    }
   })
 }
 
