@@ -15,7 +15,7 @@
     "verify:stripe": "node scripts/verify-stripe-e2e.mjs"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.24.0",
+    "@anthropic-ai/sdk": "^1.21.0",
     "@educarseia/types": "*",
     "@fastify/cors": "^11.2.0",
     "@fastify/jwt": "^10.2.9",

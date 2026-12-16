@@ -8,8 +8,7 @@ export const MODEL = 'claude-sonnet-4-6'
 
 export { AiResponseError, type AiResponseFailure } from './ai-response-error'
 
-// The installed SDK types predate the `refusal` stop reason, so compare as a plain string.
-const assertUsableStopReason = (label: string, stopReason: string | null): void => {
+const assertUsableStopReason = (label: string, stopReason: Anthropic.StopReason | null): void => {
   if (stopReason === 'max_tokens') {
     console.warn(`[AI] ${label} — truncated at max_tokens`)
     throw new AiResponseError('truncated', stopReason)
@@ -29,27 +28,29 @@ const extractText = (label: string, message: Anthropic.Message): string => {
   return stripCodeFences(textBlock.text)
 }
 
+// Every call streams and waits for the final message: plan generation asks for up to
+// tens of thousands of output tokens, which the SDK refuses to send as one blocking
+// request. Callers get the same Message either way.
+const createMessage = (params: Anthropic.MessageCreateParamsNonStreaming): Promise<Anthropic.Message> =>
+  anthropic.messages.stream(params).finalMessage()
+
 export const generateFromPdf = async (
   systemPrompt: string,
   userPrompt: string,
   pdfBase64: string,
   maxTokens = 8192
 ): Promise<string> => {
-  // Document block for native PDF parsing — SDK 0.24.x doesn't type this, cast via unknown.
-  const documentBlock = {
+  const documentBlock: Anthropic.DocumentBlockParam = {
     type: 'document',
     source: { type: 'base64', media_type: 'application/pdf', data: pdfBase64 },
-  } as unknown as Anthropic.Messages.TextBlockParam
+  }
 
-  const message = await anthropic.messages.create(
-    {
-      model: MODEL,
-      max_tokens: maxTokens,
-      system: systemPrompt,
-      messages: [{ role: 'user', content: [documentBlock, { type: 'text', text: userPrompt }] }],
-    },
-    { headers: { 'anthropic-beta': 'pdfs-2024-09-25' } }
-  )
+  const message = await createMessage({
+    model: MODEL,
+    max_tokens: maxTokens,
+    system: systemPrompt,
+    messages: [{ role: 'user', content: [documentBlock, { type: 'text', text: userPrompt }] }],
+  })
   logUsage('generateFromPdf', message.usage)
   return extractText('generateFromPdf', message)
 }
@@ -67,7 +68,7 @@ export const generate = async (
   userPrompt: string,
   maxTokens = 4096
 ): Promise<string> => {
-  const message = await anthropic.messages.create({
+  const message = await createMessage({
     model: MODEL,
     max_tokens: maxTokens,
     system: systemPrompt,
@@ -113,7 +114,7 @@ export const generateWithTools = async (
 
   for (let iteration = 1; iteration <= maxIterations; iteration++) {
     const label = `generateWithTools:iter${iteration}`
-    const response = await anthropic.messages.create({
+    const response = await createMessage({
       model: MODEL,
       max_tokens: maxTokens,
       system: systemPrompt,
