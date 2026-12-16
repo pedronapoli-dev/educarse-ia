@@ -45,6 +45,12 @@ describe('buildContentSecurityPolicy', () => {
     ])
   })
 
+  it('permite o script e o iframe do Turnstile (CAPTCHA do login)', () => {
+    const policy = directives(productionPolicy)
+    expect(policy.get('script-src')).toContain('https://challenges.cloudflare.com')
+    expect(policy.get('frame-src')).toEqual(['https://challenges.cloudflare.com'])
+  })
+
   it('força HTTPS em produção', () => {
     expect(directives(productionPolicy).has('upgrade-insecure-requests')).toBe(true)
   })

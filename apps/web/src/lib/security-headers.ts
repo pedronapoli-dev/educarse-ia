@@ -8,16 +8,20 @@ export interface ContentSecurityPolicyOptions {
   apiUrl:        string
 }
 
+const TURNSTILE_ORIGIN = 'https://challenges.cloudflare.com'
+
 export const createNonce = (): string => btoa(crypto.randomUUID())
 
 // Scripts run only with this request's nonce; 'strict-dynamic' lets them load the
 // chunks they need. Styles keep 'unsafe-inline': sonner injects a <style> tag and
 // React style attributes cannot carry a nonce. Stripe Checkout and YouTube are
-// plain navigations, so they need no entry here.
+// plain navigations, so they need no entry here. Turnstile (the login CAPTCHA)
+// loads a script and an iframe from challenges.cloudflare.com; browsers without
+// 'strict-dynamic' support fall back to the host in script-src.
 export const buildContentSecurityPolicy = ({
   nonce, isDevelopment, supabaseUrl, apiUrl,
 }: ContentSecurityPolicyOptions): string => {
-  const scriptSources = ["'self'", `'nonce-${nonce}'`, "'strict-dynamic'"]
+  const scriptSources = ["'self'", `'nonce-${nonce}'`, "'strict-dynamic'", TURNSTILE_ORIGIN]
   // React uses eval in development to rebuild server error stacks; never in production.
   if (isDevelopment) scriptSources.push("'unsafe-eval'")
 
@@ -28,6 +32,7 @@ export const buildContentSecurityPolicy = ({
     "img-src 'self' blob: data:",
     "font-src 'self'",
     `connect-src 'self' ${new URL(supabaseUrl).origin} ${new URL(apiUrl).origin}`,
+    `frame-src ${TURNSTILE_ORIGIN}`,
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

@@ -8,6 +8,7 @@ import { translateAuthError } from '@/lib/auth-errors'
 import { getSafeRedirectPath } from '@/lib/safe-redirect'
 import { Footer } from '@/components/Footer'
 import { BrandMark } from '@/components/BrandMark'
+import { TurnstileWidget } from '@/components/TurnstileWidget'
 import { AlertCircle, Loader2, MailCheck, ArrowLeft } from 'lucide-react'
 
 type Mode = 'signin' | 'signup' | 'confirm' | 'forgot' | 'forgot-sent'
@@ -19,15 +20,30 @@ const LoginPage = () => {
   const [error, setError]         = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [mode, setMode]           = useState<Mode>('signin')
+  // Supabase Auth requires a CAPTCHA token when a Turnstile site key is configured.
+  // Each token works once, so every attempt remounts the widget for a new one.
+  const [captchaToken, setCaptchaToken]     = useState<string | null>(null)
+  const [captchaAttempt, setCaptchaAttempt] = useState(0)
+  const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY
+  const isCaptchaPending = Boolean(turnstileSiteKey) && captchaToken === null
+
+  const renewCaptcha = () => {
+    setCaptchaToken(null)
+    setCaptchaAttempt(attempt => attempt + 1)
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setIsLoading(true)
     setError(null)
     const supabase = createClient()
+    const usedCaptchaToken = captchaToken ?? undefined
+    renewCaptcha()
 
     if (mode === 'signin') {
-      const { error } = await supabase.auth.signInWithPassword({ email, password })
+      const { error } = await supabase.auth.signInWithPassword({
+        email, password, options: { captchaToken: usedCaptchaToken },
+      })
       if (error) { setError(translateAuthError(error.message)); setIsLoading(false); return }
       // Quem caiu aqui com a sessão expirada volta à página onde estava
       const next = new URLSearchParams(window.location.search).get('next')
@@ -39,6 +55,7 @@ const LoginPage = () => {
     if (mode === 'forgot') {
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
         redirectTo: `${window.location.origin}/auth/callback?next=/auth/reset-password`,
+        captchaToken: usedCaptchaToken,
       })
       if (error) { setError(translateAuthError(error.message)); setIsLoading(false); return }
       setIsLoading(false)
@@ -52,6 +69,7 @@ const LoginPage = () => {
       password,
       options: {
         emailRedirectTo: `${window.location.origin}/auth/callback?next=/dashboard`,
+        captchaToken: usedCaptchaToken,
       },
     })
     if (error) { setError(translateAuthError(error.message)); setIsLoading(false); return }
@@ -212,9 +230,13 @@ const LoginPage = () => {
                 </div>
               )}
 
+              {turnstileSiteKey && (
+                <TurnstileWidget key={captchaAttempt} siteKey={turnstileSiteKey} onToken={setCaptchaToken} />
+              )}
+
               <button
                 type="submit"
-                disabled={isLoading}
+                disabled={isLoading || isCaptchaPending}
                 className="btn-primary w-full py-2 mt-2"
               >
                 {isLoading && <Loader2 size={15} className="animate-spin" />}
