@@ -225,7 +225,7 @@ describe('GET /api/plans/:id', () => {
 
 describe('PATCH /api/plans/:id/session', () => {
   it('retorna 200 e chama completeSession com userId, planId, week, day e duration_actual', async () => {
-    mockCompleteSession.mockResolvedValueOnce(true)
+    mockCompleteSession.mockResolvedValueOnce('completed')
 
     const app = await buildApp()
     const res = await app.inject({
@@ -240,7 +240,7 @@ describe('PATCH /api/plans/:id/session', () => {
   })
 
   it('retorna 404 quando o plano não pertence ao usuário', async () => {
-    mockCompleteSession.mockResolvedValueOnce(false)
+    mockCompleteSession.mockResolvedValueOnce('plan_not_found')
 
     const app = await buildApp()
     const res = await app.inject({
@@ -251,6 +251,50 @@ describe('PATCH /api/plans/:id/session', () => {
 
     expect(res.statusCode).toBe(404)
     expect(res.json()).toEqual({ error: 'Plano não encontrado.' })
+  })
+
+  it('retorna 404 quando a semana ou o dia não existe no cronograma', async () => {
+    mockCompleteSession.mockResolvedValueOnce('session_not_found')
+
+    const app = await buildApp()
+    const res = await app.inject({
+      method: 'PATCH',
+      url: '/api/plans/11111111-1111-4111-8111-111111111111/session',
+      payload: { week: 9, day: 9 },
+    })
+
+    expect(res.statusCode).toBe(404)
+    expect(res.json()).toEqual({ error: 'Sessão não encontrada no cronograma.' })
+  })
+
+  it('retorna 500 com { error } quando o banco falha', async () => {
+    mockCompleteSession.mockRejectedValueOnce(new Error('connection reset'))
+
+    const app = await buildApp()
+    const res = await app.inject({
+      method: 'PATCH',
+      url: '/api/plans/11111111-1111-4111-8111-111111111111/session',
+      payload: { week: 1, day: 1 },
+    })
+
+    expect(res.statusCode).toBe(500)
+    expect(res.json()).toHaveProperty('error')
+  })
+
+  it.each([
+    ['semana zero', { week: 0, day: 1 }],
+    ['dia negativo', { week: 1, day: -1 }],
+    ['duração negativa', { week: 1, day: 1, duration_actual: -5 }],
+  ])('retorna 400 sem tocar no banco: %s', async (_case, payload) => {
+    const app = await buildApp()
+    const res = await app.inject({
+      method: 'PATCH',
+      url: '/api/plans/11111111-1111-4111-8111-111111111111/session',
+      payload,
+    })
+
+    expect(res.statusCode).toBe(400)
+    expect(mockCompleteSession).not.toHaveBeenCalled()
   })
 
   it('retorna 400 quando week ou day não são inteiros', async () => {

@@ -139,29 +139,29 @@ export async function generateAndSavePlan(input: PlanInput) {
   return plan
 }
 
-export async function completeSession(
+export type SessionCompletionOutcome = 'completed' | 'plan_not_found' | 'session_not_found'
+
+const SESSION_COMPLETION_OUTCOMES: readonly SessionCompletionOutcome[] = ['completed', 'plan_not_found', 'session_not_found']
+
+const isSessionCompletionOutcome = (value: unknown): value is SessionCompletionOutcome =>
+  typeof value === 'string' && (SESSION_COMPLETION_OUTCOMES as readonly string[]).includes(value)
+
+// O cronograma (JSONB) e study_sessions mudam juntos numa transação do Postgres,
+// com a linha do plano travada: conclusões simultâneas não se sobrescrevem e
+// concluir o mesmo dia de novo não duplica nada.
+export const completeSession = async (
   userId: string, planId: string, week: number, day: number, durationActual?: number
-): Promise<boolean> {
-  const { data: plan } = await supabase
-    .from('plans').select('schedule').eq('id', planId).eq('user_id', userId).single()
-  if (!plan) return false
-
-  await supabase.from('study_sessions').insert({
-    user_id: userId, plan_id: planId, week, day, topic: '',
-    duration_actual: durationActual, completed: true, completed_at: new Date().toISOString(),
+): Promise<SessionCompletionOutcome> => {
+  const { data, error } = await supabase.rpc('complete_study_session', {
+    p_user_id:         userId,
+    p_plan_id:         planId,
+    p_week:            week,
+    p_day:             day,
+    p_duration_actual: durationActual ?? null,
   })
-
-  const schedule = plan.schedule as ScheduleWeek[]
-  const weekObj  = schedule.find(w => w.week === week)
-  if (weekObj) { const dayObj = weekObj.days.find(d => d.day === day); if (dayObj) dayObj.completed = true }
-
-  const total     = schedule.reduce((a, w) => a + w.days.length, 0)
-  const completed = schedule.reduce((a, w) => a + w.days.filter(d => d.completed).length, 0)
-  const progress  = total > 0 ? Math.round((completed / total) * 100) : 0
-
-  await supabase.from('plans')
-    .update({ schedule, progress, status: progress === 100 ? 'completed' : 'active' })
-    .eq('id', planId).eq('user_id', userId)
-
-  return true
+  if (error) throw error
+  if (!isSessionCompletionOutcome(data)) {
+    throw new Error(`complete_study_session retornou um resultado inesperado: ${String(data)}`)
+  }
+  return data
 }

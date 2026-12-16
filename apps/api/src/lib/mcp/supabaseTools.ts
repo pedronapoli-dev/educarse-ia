@@ -65,6 +65,12 @@ export const RECALIBRATE_TOOLS = SUPABASE_TOOLS.filter(t =>
 
 // ── Tool executors ────────────────────────────────────────────────────────────
 
+// A failed query must not reach the model as "no progress": the thrown error
+// becomes a tool_result with is_error in generateWithTools.
+const throwOnQueryError = (toolName: string, table: string, error: { message: string } | null): void => {
+  if (error) throw new Error(`${toolName}: falha ao consultar ${table}: ${error.message}`)
+}
+
 // Bound server-side from the authenticated request; never accepted from the model.
 export interface PlanToolScope {
   userId: string
@@ -96,6 +102,10 @@ export const getStudentProgress = async (scope: PlanToolScope, input: { week_num
       .eq('user_id', scope.userId)
       .single(),
   ])
+
+  throwOnQueryError('get_student_progress', 'study_sessions', sessionsRes.error)
+  throwOnQueryError('get_student_progress', 'exercises', exercisesRes.error)
+  throwOnQueryError('get_student_progress', 'plans', planRes.error)
 
   const sessions   = sessionsRes.data ?? []
   const exercises  = exercisesRes.data ?? []
@@ -135,20 +145,22 @@ export const getSpacedReviewStatus = async (scope: PlanToolScope, input: { since
   const since = input.since_date ?? new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()
 
   // Get plan schedule to count planned review sessions in this window
-  const { data: plan } = await supabase.from('plans').select('schedule')
+  const { data: plan, error: planError } = await supabase.from('plans').select('schedule')
     .eq('id', scope.planId).eq('user_id', scope.userId).single()
+  throwOnQueryError('get_spaced_review_status', 'plans', planError)
   const schedule = (plan?.schedule as ScheduleWeekRaw[]) ?? []
 
   const allDays    = schedule.flatMap((w: ScheduleWeekRaw) => w.days ?? [])
   const reviewDays = allDays.filter((d: ScheduleDay) => d.type === 'revisao')
 
   // Get completed sessions (revisao type) since the date
-  const { data: completedReviews } = await supabase.from('study_sessions')
+  const { data: completedReviews, error: sessionsError } = await supabase.from('study_sessions')
     .select('topic, completed_at')
     .eq('plan_id', scope.planId)
     .eq('user_id', scope.userId)
     .eq('completed', true)
     .gte('completed_at', since)
+  throwOnQueryError('get_spaced_review_status', 'study_sessions', sessionsError)
 
   const completedTopics = new Set((completedReviews ?? []).map(s => s.topic))
   const missedTopics    = reviewDays
@@ -173,9 +185,10 @@ export interface PlanContextResult {
 }
 
 export const getPlanContext = async (scope: PlanToolScope): Promise<PlanContextResult> => {
-  const { data: plan } = await supabase.from('plans')
+  const { data: plan, error: planError } = await supabase.from('plans')
     .select('schedule, total_weeks, exam_date, progress')
     .eq('id', scope.planId).eq('user_id', scope.userId).single()
+  throwOnQueryError('get_plan_context', 'plans', planError)
 
   if (!plan) throw new Error(`Plan not found: ${scope.planId}`)
 

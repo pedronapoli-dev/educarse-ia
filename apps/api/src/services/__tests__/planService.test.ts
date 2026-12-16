@@ -6,8 +6,9 @@
  * subject-not-found, successful plan creation, SM-2 and YouTube enrichments,
  * JSON parse failure, schedule normalization (1-based indices), DB error and
  * the plan limit reached at write time.
- * completeSession: mocks study_sessions insert and plans select/update. Tests
- * cover session marking, progress calculation, and status transition to completed.
+ * completeSession: mocks the complete_study_session rpc. Tests cover the call
+ * contract, the outcomes it passes on and DB errors. Schedule, progress and
+ * idempotency are covered against the real database in session-completion.test.ts.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
@@ -29,7 +30,7 @@ const {
   chain.then = vi.fn()
   const mockFrom = vi.fn(() => chain)
   const mockCreatePlan = vi.fn()
-  const mockRpc  = vi.fn(() => ({ maybeSingle: mockCreatePlan }))
+  const mockRpc  = vi.fn((_name: string, _params?: unknown): unknown => ({ maybeSingle: mockCreatePlan }))
   return {
     mockGenerate,
     mockFrom,
@@ -79,14 +80,6 @@ const generatedPlan = {
     { week: 5, focus: 'Limites', days: [{ day: 10, topic: 'Limites', duration_minutes: 60, type: 'teoria', priority: 'alta', completed: false }] },
   ],
 }
-
-const scheduleWithCompletedDay = [
-  { week: 1, focus: 'Semana 1', days: [
-    { day: 1, topic: 'A', duration_minutes: 60, type: 'teoria', priority: 'alta', completed: true },
-    { day: 2, topic: 'B', duration_minutes: 60, type: 'teoria', priority: 'media', completed: false },
-    { day: 3, topic: 'C', duration_minutes: 60, type: 'teoria', priority: 'baixa', completed: false },
-  ]},
-]
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -205,77 +198,43 @@ describe('generateAndSavePlan', () => {
 // ── completeSession ───────────────────────────────────────────────────────────
 
 describe('completeSession', () => {
-  it('insere sessão de estudo e atualiza o cronograma marcando o dia como concluído', async () => {
+  it('conclui o dia numa única chamada atômica no banco, escopada pelo usuário', async () => {
     // given
-    const planWithSchedule = { ...basePlan, schedule: scheduleWithCompletedDay }
-    mockChain.then = vi.fn(
-      (ok?: (v: { data: unknown; error: unknown }) => unknown) =>
-        Promise.resolve({ data: null, error: null }).then(ok)
-    )
-    mockChain.single = vi.fn(() => Promise.resolve({ data: planWithSchedule, error: null }))
+    mockRpc.mockReturnValueOnce(Promise.resolve({ data: 'completed', error: null }))
     // when
-    await completeSession('u1', 'plan-1', 1, 2)
+    const outcome = await completeSession('u1', 'plan-1', 1, 2, 45)
     // then
-    expect(mockFrom).toHaveBeenCalledWith('study_sessions')
-    expect(mockChain.insert).toHaveBeenCalledWith(
-      expect.objectContaining({ user_id: 'u1', plan_id: 'plan-1', week: 1, day: 2, completed: true })
-    )
-    expect(mockChain.update).toHaveBeenCalledWith(
-      expect.objectContaining({ progress: expect.any(Number) })
-    )
+    expect(outcome).toBe('completed')
+    expect(mockRpc).toHaveBeenCalledWith('complete_study_session', {
+      p_user_id: 'u1', p_plan_id: 'plan-1', p_week: 1, p_day: 2, p_duration_actual: 45,
+    })
+    expect(mockFrom).not.toHaveBeenCalled()
   })
 
-  it('calcula o progresso corretamente (1 de 3 dias concluídos → ~33%)', async () => {
-    // given
-    const planWithSchedule = { ...basePlan, schedule: scheduleWithCompletedDay }
-    mockChain.then = vi.fn(
-      (ok?: (v: { data: unknown; error: unknown }) => unknown) =>
-        Promise.resolve({ data: null, error: null }).then(ok)
-    )
-    mockChain.single = vi.fn(() => Promise.resolve({ data: planWithSchedule, error: null }))
-    let updatedData: Record<string, unknown> = {}
-    mockChain.update = vi.fn((data) => { updatedData = data; return mockChain })
-    // when: mark day 2 as complete (day 1 was already complete)
+  it('envia duração nula quando o aluno não informou', async () => {
+    mockRpc.mockReturnValueOnce(Promise.resolve({ data: 'completed', error: null }))
+
     await completeSession('u1', 'plan-1', 1, 2)
-    // then: 2 completed out of 3 total = 67%
-    expect(updatedData.progress).toBe(67)
+
+    expect(mockRpc).toHaveBeenCalledWith('complete_study_session', expect.objectContaining({ p_duration_actual: null }))
   })
 
-  it('define status `completed` quando progress chega a 100%', async () => {
-    // given: all days already completed except day 3
-    const nearCompleteSchedule = [
-      { week: 1, focus: 'S1', days: [
-        { day: 1, topic: 'A', duration_minutes: 60, type: 'teoria', priority: 'alta', completed: true },
-        { day: 2, topic: 'B', duration_minutes: 60, type: 'teoria', priority: 'alta', completed: true },
-        { day: 3, topic: 'C', duration_minutes: 60, type: 'teoria', priority: 'alta', completed: false },
-      ]},
-    ]
-    mockChain.then = vi.fn(
-      (ok?: (v: { data: unknown; error: unknown }) => unknown) =>
-        Promise.resolve({ data: null, error: null }).then(ok)
-    )
-    mockChain.single = vi.fn(() =>
-      Promise.resolve({ data: { ...basePlan, schedule: nearCompleteSchedule }, error: null })
-    )
-    let updatedData: Record<string, unknown> = {}
-    mockChain.update = vi.fn((data) => { updatedData = data; return mockChain })
-    // when
-    await completeSession('u1', 'plan-1', 1, 3)
-    // then
-    expect(updatedData.progress).toBe(100)
-    expect(updatedData.status).toBe('completed')
+  it.each(['plan_not_found', 'session_not_found'] as const)('repassa o resultado %s', async (outcome) => {
+    mockRpc.mockReturnValueOnce(Promise.resolve({ data: outcome, error: null }))
+
+    await expect(completeSession('u1', 'plan-1', 9, 9)).resolves.toBe(outcome)
   })
 
-  it('retorna false sem inserir sessão quando o plano não pertence ao usuário', async () => {
-    // given: plans select scoped by user returns null
-    mockChain.then = vi.fn(
-      (ok?: (v: { data: unknown; error: unknown }) => unknown) =>
-        Promise.resolve({ data: null, error: null }).then(ok)
-    )
-    mockChain.single = vi.fn(() => Promise.resolve({ data: null, error: null }))
-    // when / then
-    await expect(completeSession('u1', 'plan-1', 1, 1)).resolves.toBe(false)
-    expect(mockChain.insert).not.toHaveBeenCalled()
-    expect(mockChain.update).not.toHaveBeenCalled()
+  it('lança o erro do banco em vez de responder sucesso', async () => {
+    const dbError = { message: 'connection reset', code: '08006' }
+    mockRpc.mockReturnValueOnce(Promise.resolve({ data: null, error: dbError }))
+
+    await expect(completeSession('u1', 'plan-1', 1, 1)).rejects.toBe(dbError)
+  })
+
+  it('lança erro quando o banco responde algo fora do contrato', async () => {
+    mockRpc.mockReturnValueOnce(Promise.resolve({ data: 'talvez', error: null }))
+
+    await expect(completeSession('u1', 'plan-1', 1, 1)).rejects.toThrow('talvez')
   })
 })
