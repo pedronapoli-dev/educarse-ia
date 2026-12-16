@@ -8,6 +8,7 @@ import { supabase } from '../supabase'
 // ── Local schedule interfaces ─────────────────────────────────────────────────
 
 interface ScheduleDay {
+  day?:       number
   topic:      string
   type?:      string
   completed?: boolean
@@ -141,35 +142,68 @@ export interface SpacedReviewStatusResult {
   missed_topics:     string[]
 }
 
+// A schedule day is identified by (week, day), unique per plan since the
+// study_sessions_plan_week_day_key constraint; topics repeat across days.
+const dayKey = (week: number, day: number): string => `${week}:${day}`
+
+const isAtOrBefore = (week: number, day: number, limit: { week: number; day: number }): boolean =>
+  week < limit.week || (week === limit.week && day <= limit.day)
+
+// Reviews are matched to completed sessions by (week, day), never by topic:
+// a theory session on the reviewed topic is not the review.
+// Due = review days the student has already reached (at or before the furthest
+// completed day); later ones are still upcoming, not missed.
 export const getSpacedReviewStatus = async (scope: PlanToolScope, input: { since_date?: string }): Promise<SpacedReviewStatusResult> => {
   const since = input.since_date ?? new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()
 
-  // Get plan schedule to count planned review sessions in this window
-  const { data: plan, error: planError } = await supabase.from('plans').select('schedule')
-    .eq('id', scope.planId).eq('user_id', scope.userId).single()
-  throwOnQueryError('get_spaced_review_status', 'plans', planError)
-  const schedule = (plan?.schedule as ScheduleWeekRaw[]) ?? []
+  const [planRes, sessionsRes] = await Promise.all([
+    supabase.from('plans').select('schedule')
+      .eq('id', scope.planId).eq('user_id', scope.userId).single(),
+    supabase.from('study_sessions')
+      .select('week, day, completed_at')
+      .eq('plan_id', scope.planId)
+      .eq('user_id', scope.userId)
+      .eq('completed', true),
+  ])
+  throwOnQueryError('get_spaced_review_status', 'plans', planRes.error)
+  throwOnQueryError('get_spaced_review_status', 'study_sessions', sessionsRes.error)
 
-  const allDays    = schedule.flatMap((w: ScheduleWeekRaw) => w.days ?? [])
-  const reviewDays = allDays.filter((d: ScheduleDay) => d.type === 'revisao')
+  const schedule          = (planRes.data?.schedule as ScheduleWeekRaw[]) ?? []
+  const completedSessions = sessionsRes.data ?? []
+  const sinceTime         = new Date(since).getTime()
 
-  // Get completed sessions (revisao type) since the date
-  const { data: completedReviews, error: sessionsError } = await supabase.from('study_sessions')
-    .select('topic, completed_at')
-    .eq('plan_id', scope.planId)
-    .eq('user_id', scope.userId)
-    .eq('completed', true)
-    .gte('completed_at', since)
-  throwOnQueryError('get_spaced_review_status', 'study_sessions', sessionsError)
+  const completedAtByDay = new Map<string, string | null>(
+    completedSessions.map(session => [dayKey(session.week, session.day), session.completed_at]),
+  )
+  const furthestCompleted = completedSessions.reduce<{ week: number; day: number } | null>(
+    (furthest, session) =>
+      furthest && isAtOrBefore(session.week, session.day, furthest) ? furthest : { week: session.week, day: session.day },
+    null,
+  )
 
-  const completedTopics = new Set((completedReviews ?? []).map(s => s.topic))
-  const missedTopics    = reviewDays
-    .filter((d: ScheduleDay) => !completedTopics.has(d.topic) && (d.review_of?.length ?? 0) > 0)
-    .map((d: ScheduleDay) => d.topic)
+  const dueReviewDays = schedule.flatMap((scheduleWeek: ScheduleWeekRaw) =>
+    (scheduleWeek.days ?? []).flatMap((scheduleDay: ScheduleDay) => {
+      const { day } = scheduleDay
+      if (scheduleDay.type !== 'revisao' || typeof day !== 'number') return []
+      if (furthestCompleted === null || !isAtOrBefore(scheduleWeek.week, day, furthestCompleted)) return []
+      const key = dayKey(scheduleWeek.week, day)
+      return [{
+        topic:       scheduleDay.topic,
+        isCompleted: completedAtByDay.has(key),
+        completedAt: completedAtByDay.get(key) ?? null,
+      }]
+    }),
+  )
+
+  const reviewsCompletedInWindow = dueReviewDays.filter(reviewDay =>
+    reviewDay.completedAt !== null && new Date(reviewDay.completedAt).getTime() >= sinceTime)
+  const missedTopics = dueReviewDays
+    .filter(reviewDay => !reviewDay.isCompleted)
+    .map(reviewDay => reviewDay.topic)
 
   return {
-    reviews_due:       reviewDays.length,
-    reviews_completed: completedTopics.size,
+    reviews_due:       dueReviewDays.length,
+    reviews_completed: reviewsCompletedInWindow.length,
     missed_topics:     missedTopics.slice(0, 10), // cap to avoid huge payloads
   }
 }
