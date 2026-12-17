@@ -1,6 +1,7 @@
 import fp from 'fastify-plugin'
 import type { FastifyError, FastifyPluginAsync, FastifySchemaValidationError } from 'fastify'
 import { PublicError } from '../lib/public-error'
+import { reportServerError } from '../lib/monitoring'
 
 const INTERNAL_ERROR = 'Erro interno. Tente novamente em instantes.'
 
@@ -44,7 +45,10 @@ const describeValidation = (failure: FastifySchemaValidationError): string => {
 const errorHandlerPluginFn: FastifyPluginAsync = async (fastify) => {
   fastify.setErrorHandler<FastifyError | PublicError>((error, request, reply) => {
     if (error instanceof PublicError) {
-      if (error.statusCode >= 500) request.log.error({ err: error }, 'Falha em serviço externo')
+      if (error.statusCode >= 500) {
+        request.log.error({ err: error }, 'Falha em serviço externo')
+        reportServerError(error)
+      }
       return reply.status(error.statusCode).send({ error: error.message })
     }
 
@@ -59,6 +63,7 @@ const errorHandlerPluginFn: FastifyPluginAsync = async (fastify) => {
     }
 
     request.log.error({ err: error }, 'Erro não tratado na requisição')
+    reportServerError(error)
     return reply.status(500).send({ error: INTERNAL_ERROR })
   })
 

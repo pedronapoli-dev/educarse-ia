@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect } from 'react'
+import * as Sentry from '@sentry/nextjs'
 
 const ErrorPage = ({
   error,
@@ -11,6 +12,7 @@ const ErrorPage = ({
 }) => {
   useEffect(() => {
     console.error('[ErrorBoundary]', error)
+    Sentry.captureException(error)
   }, [error])
 
   return (

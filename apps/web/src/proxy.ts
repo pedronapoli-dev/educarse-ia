@@ -39,5 +39,5 @@ export const proxy = async (request: NextRequest): Promise<NextResponse> => {
 }
 
 export const config = {
-  matcher: ['/((?!_next/static|_next/image|favicon.ico|icon|opengraph-image|robots.txt|sitemap.xml|api|auth).*)'],
+  matcher: ['/((?!_next/static|_next/image|favicon.ico|icon|opengraph-image|robots.txt|sitemap.xml|api|auth|monitoring).*)'],
 }

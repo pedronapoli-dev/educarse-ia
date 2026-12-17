@@ -1,4 +1,5 @@
-import 'dotenv/config'
+// Must stay first: starts error monitoring before Fastify loads.
+import './instrument'
 import Fastify from 'fastify'
 import cors from '@fastify/cors'
 import multipart from '@fastify/multipart'
@@ -16,6 +17,7 @@ import { supabaseJwtPlugin } from './plugins/supabase-jwt'
 import { rateLimitPlugin } from './plugins/rate-limit'
 import { errorHandlerPlugin } from './plugins/error-handler'
 import { readPriceIds }    from './lib/price-ids'
+import { flushMonitoring, reportServerError } from './lib/monitoring'
 
 const server = Fastify({
   logger: {
@@ -82,4 +84,9 @@ async function bootstrap() {
   server.log.info(`educar-se-ia API rodando em http://localhost:${port}`)
 }
 
-bootstrap().catch((err) => { console.error(err); process.exit(1) })
+bootstrap().catch(async (err: unknown) => {
+  console.error(err)
+  reportServerError(err)
+  await flushMonitoring()
+  process.exit(1)
+})

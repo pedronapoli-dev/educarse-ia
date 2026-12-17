@@ -1,14 +1,20 @@
 'use client'
 
+import { useEffect } from 'react'
+import * as Sentry from '@sentry/nextjs'
 import './globals.css'
 
 const GlobalError = ({
-  error: _error,
+  error,
   reset,
 }: {
   error: Error & { digest?: string }
   reset: () => void
 }) => {
+  useEffect(() => {
+    Sentry.captureException(error)
+  }, [error])
+
   return (
     <html lang="pt-BR">
       <body className="flex min-h-screen items-center justify-center bg-bg font-sans text-text antialiased">

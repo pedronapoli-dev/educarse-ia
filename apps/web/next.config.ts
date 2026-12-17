@@ -1,5 +1,6 @@
 import path from 'node:path'
 import type { NextConfig } from 'next'
+import { withSentryConfig } from '@sentry/nextjs/config'
 import { STATIC_SECURITY_HEADERS } from './src/lib/security-headers'
 
 const nextConfig: NextConfig = {
@@ -13,4 +14,10 @@ const nextConfig: NextConfig = {
   ],
 }
 
-export default nextConfig
+// Uploads source maps when SENTRY_AUTH_TOKEN, SENTRY_ORG and SENTRY_PROJECT are set (Vercel
+// production and preview builds); without them the build skips the upload.
+export default withSentryConfig(nextConfig, {
+  silent:    !process.env.CI,
+  telemetry: false,
+  sourcemaps: { disable: !process.env.SENTRY_AUTH_TOKEN },
+})
