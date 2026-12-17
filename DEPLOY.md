@@ -38,7 +38,10 @@ NEXT_PUBLIC_SUPABASE_URL=https://<seu-projeto>.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon-key>
 NEXT_PUBLIC_API_URL=https://api.educarse-ia.com.br
 NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=<stripe-pk> (opcional por enquanto)
+NEXT_PUBLIC_TURNSTILE_SITE_KEY=<turnstile-site-key>
 ```
+
+`NEXT_PUBLIC_TURNSTILE_SITE_KEY` é a site key do widget Turnstile (Cloudflare → Turnstile). A secret key do mesmo widget vai no Supabase (Authentication → Attack Protection → Captcha). Ordem para ligar o CAPTCHA: definir a variável na Vercel, publicar o web, e só então ativar o CAPTCHA no Supabase. Sem a variável o login não mostra o widget, e com o CAPTCHA ativo no Supabase isso bloqueia login, cadastro e redefinição de senha.
 
 ### 2.3 Domínio
 
