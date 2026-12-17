@@ -50,7 +50,10 @@ describe('scrubEvent', () => {
       request: { url: 'https://api/x', method: 'POST', data: { ementa: 'texto' }, cookies: { sb: 'token' }, query_string: 'email=a@b.co' },
       message: 'falhou para aluna@example.com',
       exception: { values: [{ type: 'Error', value: 'User aluna@example.com not found' }] },
-      breadcrumbs: [{ message: 'login aluna@example.com' }],
+      breadcrumbs: [
+        { message: 'login aluna@example.com' },
+        { category: 'console', message: 'falhou', data: { arguments: [{ email: 'aluna@example.com' }], logger: 'console' } },
+      ],
     }
 
     const scrubbed = scrubEvent(event)
@@ -59,6 +62,7 @@ describe('scrubEvent', () => {
     expect(scrubbed.request).toEqual({ url: 'https://api/x', method: 'POST' })
     expect(JSON.stringify(scrubbed)).not.toContain('aluna@example.com')
     expect(scrubbed.exception?.values?.[0]?.value).toBe('User [email] not found')
+    expect(scrubbed.breadcrumbs?.[1]?.data).toEqual({ logger: 'console' })
   })
 
   it('leaves text without emails untouched', () => {

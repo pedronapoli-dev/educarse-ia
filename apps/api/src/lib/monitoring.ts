@@ -43,6 +43,9 @@ export const scrubEvent = (event: ErrorEvent): ErrorEvent => {
   }
   for (const breadcrumb of event.breadcrumbs ?? []) {
     if (breadcrumb.message) breadcrumb.message = redactEmails(breadcrumb.message)
+    // console.* breadcrumbs keep the raw arguments, which can be any object. The message
+    // already holds them as text, redacted above.
+    if (breadcrumb.data) delete breadcrumb.data.arguments
   }
   return event
 }

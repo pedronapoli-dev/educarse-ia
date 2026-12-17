@@ -51,6 +51,8 @@ describe('scrubEvent', () => {
       breadcrumbs: [
         { category: 'navigation', data: { from: '/login?email=aluna@example.com', to: '/dashboard?x=1' } },
         { category: 'fetch', data: { url: 'https://api/x?token=abc', method: 'GET' } },
+        { category: 'console', level: 'error', message: 'Erro para aluna@example.com',
+          data: { arguments: ['Erro', { message: 'aluna@example.com', ementa: 'texto' }], logger: 'console' } },
       ],
     }
 
@@ -61,6 +63,8 @@ describe('scrubEvent', () => {
     expect(scrubbed.exception?.values?.[0]?.value).toBe('User [email] not found')
     expect(scrubbed.breadcrumbs?.[0]?.data).toEqual({ from: '/login', to: '/dashboard' })
     expect(scrubbed.breadcrumbs?.[1]?.data).toEqual({ url: 'https://api/x', method: 'GET' })
+    expect(scrubbed.breadcrumbs?.[2]?.data).toEqual({ logger: 'console' })
+    expect(scrubbed.breadcrumbs?.[2]?.message).toBe('Erro para [email]')
     expect(JSON.stringify(scrubbed)).not.toContain('aluna@example.com')
   })
 
