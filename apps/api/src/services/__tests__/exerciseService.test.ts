@@ -2,9 +2,9 @@
  * Unit tests for apps/api/src/services/exerciseService.ts
  *
  * generateAndSaveExercises: mocks generate() + supabase.from('exercises').
- * answerExercise: mocks supabase update chain. Tests cover valid generation,
- * non-array AI response, invalid exercise type defaulting to 'conceitual',
- * DB insert/update errors, and correct answer comparison.
+ * answerExercise: mocks supabase update chain. Tests cover valid generation
+ * (no answer key sent back), malformed AI responses, invalid exercise type
+ * defaulting to 'conceitual', DB errors, first-answer-only and 404.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
@@ -58,7 +58,11 @@ const rawExercise = {
   scaffolded_hint: 'Pense em velocidade.',
 }
 
-const savedExercise = { id: 'ex-1', ...rawExercise, user_id: 'u1', plan_id: 'plan-1', topic: 'Derivadas' }
+const questionFields = {
+  id: 'ex-1', user_id: 'u1', plan_id: 'plan-1', topic: 'Derivadas',
+  question: rawExercise.question, options: rawExercise.options, type: rawExercise.type, scaffolded_hint: rawExercise.scaffolded_hint,
+}
+const savedExercise = { ...questionFields, answer: rawExercise.answer, explanation: rawExercise.explanation, user_answer: null, answered_at: null }
 
 beforeEach(() => { vi.clearAllMocks() })
 
@@ -76,7 +80,9 @@ describe('generateAndSaveExercises', () => {
     const result = await generateAndSaveExercises(baseParams)
     // then
     expect(mockFrom).toHaveBeenCalledWith('exercises')
-    expect(result).toEqual([savedExercise])
+    expect(result).toEqual([{ ...questionFields, user_answer: null, answered_at: null }])
+    expect(result[0]).not.toHaveProperty('answer')
+    expect(result[0]).not.toHaveProperty('explanation')
   })
 
   it('lança AiResponseError 502 sem gravar nada quando a IA retorna um objeto em vez de array', async () => {
@@ -144,23 +150,42 @@ describe('generateAndSaveExercises', () => {
 // ── answerExercise ────────────────────────────────────────────────────────────
 
 describe('answerExercise', () => {
-  it('atualiza user_answer e answered_at e retorna o exercício atualizado', async () => {
+  const answerKey = { answer: 'a', explanation: rawExercise.explanation }
+
+  it('salva só a primeira resposta e devolve o gabarito', async () => {
     // given
-    const updated = { ...savedExercise, user_answer: 'a', answered_at: '2026-06-15T00:00:00.000Z' }
-    mockChain.single = vi.fn(() => Promise.resolve({ data: updated, error: null }))
+    mockChain.maybeSingle = vi.fn(() => Promise.resolve({ data: { ...answerKey, user_answer: 'b' }, error: null }))
     // when
+    const result = await answerExercise('u1', 'ex-1', 'b')
+    // then
+    expect(mockChain.update).toHaveBeenCalledWith(expect.objectContaining({ user_answer: 'b' }))
+    expect(mockChain.is).toHaveBeenCalledWith('user_answer', null)
+    expect(mockChain.eq).toHaveBeenCalledWith('user_id', 'u1')
+    expect(result).toEqual({ user_answer: 'b', correct: false, answer: 'a', explanation: rawExercise.explanation })
+  })
+
+  it('devolve a resposta já salva, sem trocá-la, quando o exercício já foi respondido', async () => {
+    // given: o update não casa nenhuma linha; a leitura traz a primeira resposta
+    mockChain.maybeSingle = vi.fn()
+      .mockResolvedValueOnce({ data: null, error: null })
+      .mockResolvedValueOnce({ data: { ...answerKey, user_answer: 'b' }, error: null })
+    // when: tenta de novo com a alternativa certa
     const result = await answerExercise('u1', 'ex-1', 'a')
     // then
-    expect(mockFrom).toHaveBeenCalledWith('exercises')
-    expect(mockChain.update).toHaveBeenCalledWith(
-      expect.objectContaining({ user_answer: 'a' })
-    )
-    expect(result).toEqual(updated)
+    expect(result).toEqual({ user_answer: 'b', correct: false, answer: 'a', explanation: rawExercise.explanation })
+  })
+
+  it('lança 404 quando o exercício não existe ou é de outro usuário', async () => {
+    // given
+    mockChain.maybeSingle = vi.fn(() => Promise.resolve({ data: null, error: null }))
+    // when / then
+    await expect(answerExercise('u1', 'ex-x', 'a'))
+      .rejects.toMatchObject({ statusCode: 404, message: 'Exercício não encontrado.' })
   })
 
   it('lança erro quando o update no banco falha', async () => {
     // given
-    mockChain.single = vi.fn(() => Promise.resolve({ data: null, error: { message: 'update error' } }))
+    mockChain.maybeSingle = vi.fn(() => Promise.resolve({ data: null, error: { message: 'update error' } }))
     // when / then
     await expect(answerExercise('u1', 'ex-1', 'b')).rejects.toMatchObject({ message: 'update error' })
   })

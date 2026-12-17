@@ -150,6 +150,41 @@ describe('permissões do role authenticated', () => {
     })
   })
 
+  describe('exercises', () => {
+    const seedExercise = async () => {
+      const { data: subject, error: subjectError } = await admin
+        .from('subjects').insert({ user_id: userId, name: 'Cálculo I' }).select('id').single()
+      if (subjectError) throw new Error(`Falha ao criar ementa: ${subjectError.message}`)
+      const { data: plan, error: planError } = await admin.from('plans').insert({
+        user_id: userId, subject_id: subject.id, title: 'Plano', hours_per_day: 2, days_per_week: 5, total_weeks: 4,
+      }).select('id').single()
+      if (planError) throw new Error(`Falha ao criar plano: ${planError.message}`)
+      const { error } = await admin.from('exercises').insert({
+        plan_id: plan.id, user_id: userId, topic: 'Limites', question: 'Quanto é 1 + 1?',
+        options: [], answer: 'a', explanation: 'Soma.',
+      })
+      if (error) throw new Error(`Falha ao criar exercício: ${error.message}`)
+    }
+
+    it('lê o enunciado dos próprios exercícios', async () => {
+      await seedExercise()
+
+      const { data, error } = await attacker.from('exercises').select('question, user_answer').eq('user_id', userId)
+
+      expect(error).toBeNull()
+      expect(data).toEqual([{ question: 'Quanto é 1 + 1?', user_answer: null }])
+    })
+
+    it.each(['answer', 'explanation', '*'])('não lê o gabarito pela coluna %s', async (columns) => {
+      await seedExercise()
+
+      const { data, error } = await attacker.from('exercises').select(columns).eq('user_id', userId)
+
+      expect(error).not.toBeNull()
+      expect(data).toBeNull()
+    })
+  })
+
   describe('increment_api_calls', () => {
     it('não incrementa o contador de outro usuário', async () => {
       const victimId = await createTestUser()

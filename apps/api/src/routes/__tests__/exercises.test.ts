@@ -2,9 +2,9 @@
  * Integration tests for apps/api/src/routes/exercises.ts
  *
  * Testa POST /generate (wiring com checkAndIncrementApiCall — 402 +
- * LimitedResponse, 201 com/sem warning de 80%), GET / (lista por plan_id,
- * 400 sem plan_id) e PATCH /:id/answer (correct/answer/explanation, 400 fora
- * do enum a|b|c|d) — mockando supabase com um builder encadeável genérico
+ * LimitedResponse, 201 com/sem warning de 80%), GET / (gabarito só de
+ * exercícios respondidos, 400 sem plan_id) e PATCH /:id/answer (resultado do
+ * serviço, 400 fora do enum a|b|c|d) — mockando supabase com um builder encadeável genérico
  * (select/insert/update/delete/eq/order, single() e await via fila de
  * resultados), lib/limits e exerciseService.
  */
@@ -168,15 +168,33 @@ describe('POST /api/exercises/generate', () => {
 })
 
 describe('GET /api/exercises', () => {
-  it('retorna 200 com a lista de exercícios do plano, ordenada por created_at', async () => {
-    queueResult({ data: [{ id: 'ex-1', topic: 'Derivadas' }], error: null })
+  const QUESTION = {
+    id: 'ex-1', plan_id: VALID_BODY.plan_id, user_id: TEST_USER_ID, topic: 'Derivadas',
+    question: 'Derivada de x²?', options: [{ key: 'a', text: 'x' }, { key: 'b', text: '2x' }],
+    type: 'conceitual', created_at: '2026-12-17T00:00:00Z',
+  }
+  const ANSWER_KEY = { answer: 'b', explanation: 'Regra da potência.' }
+
+  it('não envia o gabarito de exercícios ainda não respondidos', async () => {
+    queueResult({ data: [{ ...QUESTION, ...ANSWER_KEY, user_answer: null, answered_at: null }], error: null })
 
     const app = await buildApp()
     const res = await app.inject({ method: 'GET', url: '/api/exercises?plan_id=11111111-1111-4111-8111-111111111111' })
 
     expect(res.statusCode).toBe(200)
-    expect(res.json()).toEqual({ exercises: [{ id: 'ex-1', topic: 'Derivadas' }] })
+    expect(res.json()).toEqual({ exercises: [{ ...QUESTION, user_answer: null, answered_at: null }] })
+    expect(res.body).not.toContain('Regra da potência')
     expect(mockFrom).toHaveBeenCalledWith('exercises')
+  })
+
+  it('envia o gabarito de exercícios já respondidos', async () => {
+    const answered = { ...QUESTION, ...ANSWER_KEY, user_answer: 'a', answered_at: '2026-12-17T01:00:00Z' }
+    queueResult({ data: [answered], error: null })
+
+    const app = await buildApp()
+    const res = await app.inject({ method: 'GET', url: '/api/exercises?plan_id=11111111-1111-4111-8111-111111111111' })
+
+    expect(res.json()).toEqual({ exercises: [answered] })
   })
 
   it('retorna 400 quando plan_id não é informado', async () => {
@@ -189,25 +207,16 @@ describe('GET /api/exercises', () => {
 })
 
 describe('PATCH /api/exercises/:id/answer', () => {
-  it('retorna 200 com correct:true quando a resposta enviada bate com o gabarito', async () => {
-    mockAnswerExercise.mockResolvedValueOnce({ answer: 'b', explanation: 'Porque a derivada de x² é 2x.' })
+  it('retorna 200 com o resultado da resposta salva', async () => {
+    const result = { user_answer: 'b', correct: true, answer: 'b', explanation: 'Porque a derivada de x² é 2x.' }
+    mockAnswerExercise.mockResolvedValueOnce(result)
 
     const app = await buildApp()
     const res = await app.inject({ method: 'PATCH', url: '/api/exercises/11111111-1111-4111-8111-111111111111/answer', payload: { answer: 'b' } })
 
     expect(res.statusCode).toBe(200)
-    expect(res.json()).toEqual({ correct: true, answer: 'b', explanation: 'Porque a derivada de x² é 2x.' })
+    expect(res.json()).toEqual(result)
     expect(mockAnswerExercise).toHaveBeenCalledWith(TEST_USER_ID, '11111111-1111-4111-8111-111111111111', 'b')
-  })
-
-  it('retorna correct:false quando a resposta enviada difere do gabarito', async () => {
-    mockAnswerExercise.mockResolvedValueOnce({ answer: 'b', explanation: 'Porque a derivada de x² é 2x.' })
-
-    const app = await buildApp()
-    const res = await app.inject({ method: 'PATCH', url: '/api/exercises/11111111-1111-4111-8111-111111111111/answer', payload: { answer: 'c' } })
-
-    expect(res.statusCode).toBe(200)
-    expect(res.json()).toEqual({ correct: false, answer: 'b', explanation: 'Porque a derivada de x² é 2x.' })
   })
 
   it('retorna 400 quando answer está fora do enum a|b|c|d', async () => {

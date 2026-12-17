@@ -1,6 +1,6 @@
 import { createClient } from './supabase'
 import { getSafeRedirectPath } from './safe-redirect'
-import type { Plan, Subject, EmentarioEntry, Exercise, CreatePlanInput, PlanCheckin, RecalibrateResult, LimitedResponse, CooldownResponse } from '@/types'
+import type { Plan, Subject, EmentarioEntry, StudentExercise, ExerciseAnswerResult, CreatePlanInput, PlanCheckin, RecalibrateResult, LimitedResponse, CooldownResponse } from '@/types'
 
 export type SubjectParseResult =
   | { subject: Subject; isEmentario?: never }
@@ -165,8 +165,8 @@ export const accountApi = {
 
 export const exercisesApi = {
   generate: (body: { plan_id: string; topic: string; subject_name: string; course?: string; count?: number; bloom_level?: string; plan_phase?: string }) =>
-    request<{ exercises: Exercise[] }>('POST', '/api/exercises/generate', body),
-  listByPlan: (planId: string) => request<{ exercises: Exercise[] }>('GET', `/api/exercises?plan_id=${planId}`),
+    request<{ exercises: StudentExercise[] }>('POST', '/api/exercises/generate', body),
+  listByPlan: (planId: string) => request<{ exercises: StudentExercise[] }>('GET', `/api/exercises?plan_id=${planId}`),
   answer: (exerciseId: string, answer: string) =>
-    request<{ correct: boolean; answer: string; explanation: string }>('PATCH', `/api/exercises/${exerciseId}/answer`, { answer }),
+    request<ExerciseAnswerResult>('PATCH', `/api/exercises/${exerciseId}/answer`, { answer }),
 }

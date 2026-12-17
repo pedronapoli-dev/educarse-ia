@@ -6,7 +6,7 @@ import { exercisesApi, ApiLimitError } from '@/lib/api'
 import { EXERCISE_TYPE_LABELS } from '@/lib/constants'
 import { BloomBadge } from '@/components/BloomBadge'
 import { LimitReachedBlock } from '@/components/LimitReachedBlock'
-import type { Exercise, ScheduleDay, LimitedResponse } from '@/types'
+import type { ExerciseAnswerResult, ScheduleDay, LimitedResponse, StudentExercise } from '@/types'
 
 interface Props {
   planId: string
@@ -23,7 +23,7 @@ const inferPlanPhase = (progress: number): 'inicial' | 'intermediaria' | 'final'
 }
 
 export const ExerciseModal = ({ planId, subjectName, day, progress = 0, onClose }: Props) => {
-  const [exercises, setExercises]   = useState<Exercise[]>([])
+  const [exercises, setExercises]   = useState<StudentExercise[]>([])
   const [loading, setLoading]       = useState(false)
   const [genError, setGenError]     = useState<string | null>(null)
   const [limitError, setLimitError] = useState<LimitedResponse | null>(null)
@@ -137,12 +137,17 @@ export const ExerciseModal = ({ planId, subjectName, day, progress = 0, onClose 
   )
 }
 
-const ExerciseCard = ({ exercise, index }: { exercise: Exercise; index: number }) => {
-  const [selected, setSelected]       = useState<string | null>(exercise.user_answer ?? null)
+type RevealedAnswer = Omit<ExerciseAnswerResult, 'correct'>
+
+const ExerciseCard = ({ exercise, index }: { exercise: StudentExercise; index: number }) => {
+  // The API sends the answer key only after the student's answer is saved.
+  const [revealedAnswer, setRevealedAnswer] = useState<RevealedAnswer | null>(
+    exercise.user_answer === null ? null : exercise,
+  )
   const [submitting, setSubmitting]   = useState<string | null>(null)
   const [answerError, setAnswerError] = useState<string | null>(null)
 
-  const revealed = selected !== null
+  const revealed = revealedAnswer !== null
 
   // The answer is revealed only once it is saved: revealing it first and failing
   // would show the correct option while the attempt is lost, and a retry after
@@ -152,8 +157,7 @@ const ExerciseCard = ({ exercise, index }: { exercise: Exercise; index: number }
     setSubmitting(key)
     setAnswerError(null)
     try {
-      await exercisesApi.answer(exercise.id, key)
-      setSelected(key)
+      setRevealedAnswer(await exercisesApi.answer(exercise.id, key))
     } catch {
       setAnswerError('Não foi possível salvar sua resposta. Tente novamente.')
     } finally {
@@ -195,8 +199,8 @@ const ExerciseCard = ({ exercise, index }: { exercise: Exercise; index: number }
       {exercise.options && exercise.options.length > 0 ? (
         <div className="space-y-2">
           {exercise.options.map(opt => {
-            const isCorrect  = revealed && opt.key === exercise.answer
-            const isWrong    = revealed && opt.key === selected && opt.key !== exercise.answer
+            const isCorrect  = opt.key === revealedAnswer?.answer
+            const isWrong    = opt.key === revealedAnswer?.user_answer && !isCorrect
             const isSelected = !revealed && opt.key === submitting
 
             let cls = 'border-border bg-surface text-text hover:border-primary/30 hover:bg-primary-soft/40 cursor-pointer'
@@ -234,10 +238,10 @@ const ExerciseCard = ({ exercise, index }: { exercise: Exercise; index: number }
         </p>
       )}
 
-      {revealed && exercise.explanation && (
+      {revealedAnswer?.explanation && (
         <div className="mt-4 rounded-md border border-border bg-surface p-4 text-sm leading-relaxed text-text-muted">
           <span className="font-semibold text-text">Explicação: </span>
-          {exercise.explanation}
+          {revealedAnswer.explanation}
         </div>
       )}
     </div>
