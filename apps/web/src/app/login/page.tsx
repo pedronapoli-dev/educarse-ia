@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { createClient } from '@/lib/supabase'
 import { translateAuthError } from '@/lib/auth-errors'
 import { getSafeRedirectPath } from '@/lib/safe-redirect'
+import { isValidEmail } from '@/lib/email'
 import { Footer } from '@/components/Footer'
 import { BrandMark } from '@/components/BrandMark'
 import { TurnstileWidget } from '@/components/TurnstileWidget'
@@ -26,6 +27,7 @@ const LoginPage = () => {
   const [captchaAttempt, setCaptchaAttempt] = useState(0)
   const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY
   const isCaptchaPending = Boolean(turnstileSiteKey) && captchaToken === null
+  const isFormComplete = isValidEmail(email) && (mode === 'forgot' || password.length > 0)
 
   const renewCaptcha = () => {
     setCaptchaToken(null)
@@ -236,7 +238,7 @@ const LoginPage = () => {
 
               <button
                 type="submit"
-                disabled={isLoading || isCaptchaPending}
+                disabled={isLoading || isCaptchaPending || !isFormComplete}
                 className="btn-primary w-full py-2 mt-2"
               >
                 {isLoading && <Loader2 size={15} className="animate-spin" />}

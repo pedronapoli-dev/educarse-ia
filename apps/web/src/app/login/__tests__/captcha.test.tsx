@@ -10,7 +10,7 @@ const { mockSignIn, mockSignUp, mockReset, widgetMounts } = vi.hoisted(() => ({
   mockSignIn:   vi.fn(),
   mockSignUp:   vi.fn(),
   mockReset:    vi.fn(),
-  widgetMounts: { count: 0 },
+  widgetMounts: { count: 0, autoSolve: true },
 }))
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }))
@@ -25,7 +25,7 @@ vi.mock('@/components/TurnstileWidget', async () => {
   const FakeTurnstileWidget = ({ siteKey, onToken }: { siteKey: string; onToken: (token: string | null) => void }) => {
     useEffect(() => {
       widgetMounts.count += 1
-      onToken(`token-${widgetMounts.count}`)
+      if (widgetMounts.autoSolve) onToken(`token-${widgetMounts.count}`)
     }, [onToken])
     return <div data-testid="turnstile" data-site-key={siteKey} />
   }
@@ -44,6 +44,7 @@ const fillAndSubmit = () => {
 beforeEach(() => {
   vi.clearAllMocks()
   widgetMounts.count = 0
+  widgetMounts.autoSolve = true
   vi.stubEnv('NEXT_PUBLIC_TURNSTILE_SITE_KEY', 'site-key-test')
   mockSignIn.mockResolvedValue({ error: null })
   mockSignUp.mockResolvedValue({ data: { session: null }, error: null })
@@ -90,6 +91,54 @@ describe('LoginPage com CAPTCHA', () => {
     fillAndSubmit()
     await waitFor(() => expect(mockSignIn).toHaveBeenCalledTimes(2))
     expect(mockSignIn.mock.calls[1][0].options.captchaToken).toBe('token-2')
+  })
+})
+
+describe('botão de envio', () => {
+  const submitButton = () => screen.getByRole('button', { name: 'Entrar' })
+  const typeEmail = (value: string) => fireEvent.change(screen.getByLabelText(/^email$/i), { target: { value } })
+  const typePassword = (value: string) => fireEvent.change(screen.getByLabelText(/^senha$/i), { target: { value } })
+
+  it('só habilita com e-mail válido, senha preenchida e verificação concluída', () => {
+    render(<LoginPage />)
+    expect(submitButton()).toBeDisabled()
+
+    typeEmail('aluno@exemplo')
+    typePassword('segredo123')
+    expect(submitButton()).toBeDisabled()
+
+    typeEmail('aluno@exemplo.com')
+    typePassword('')
+    expect(submitButton()).toBeDisabled()
+
+    typePassword('segredo123')
+    expect(submitButton()).toBeEnabled()
+  })
+
+  it('fica desabilitado enquanto a verificação não termina', () => {
+    widgetMounts.autoSolve = false
+    render(<LoginPage />)
+    typeEmail('aluno@exemplo.com')
+    typePassword('segredo123')
+    expect(submitButton()).toBeDisabled()
+  })
+
+  it('na redefinição de senha pede só o e-mail válido', () => {
+    render(<LoginPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'Esqueci minha senha' }))
+    const sendButton = screen.getByRole('button', { name: 'Enviar link de redefinição' })
+    expect(sendButton).toBeDisabled()
+    typeEmail('aluno@exemplo.com')
+    expect(sendButton).toBeEnabled()
+  })
+
+  it('sem site key, habilita com e-mail válido e senha preenchida', () => {
+    vi.stubEnv('NEXT_PUBLIC_TURNSTILE_SITE_KEY', '')
+    render(<LoginPage />)
+    expect(submitButton()).toBeDisabled()
+    typeEmail('aluno@exemplo.com')
+    typePassword('segredo123')
+    expect(submitButton()).toBeEnabled()
   })
 })
 
