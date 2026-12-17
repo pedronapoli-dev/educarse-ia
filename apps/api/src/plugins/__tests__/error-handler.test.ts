@@ -10,6 +10,9 @@ import Fastify, { type FastifyInstance } from 'fastify'
 import type { CooldownResponse, LimitedResponse } from '@educarseia/types'
 import { PublicError } from '../../lib/public-error'
 import { errorHandlerPlugin } from '../error-handler'
+import { reportServerError } from '../../lib/monitoring'
+
+vi.mock('../../lib/monitoring', () => ({ reportServerError: vi.fn() }))
 
 const LIMITED: LimitedResponse = {
   limited: true,
@@ -58,6 +61,7 @@ const buildApp = async () => {
 afterEach(async () => {
   await app.close()
   logError.mockReset()
+  vi.mocked(reportServerError).mockReset()
 })
 
 describe('error handler', () => {
@@ -70,6 +74,7 @@ describe('error handler', () => {
 
     expect(response.statusCode).toBe(400)
     expect(response.json()).toEqual({ error: 'previous_blocks: no máximo 20 itens.' })
+    expect(reportServerError).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -101,6 +106,7 @@ describe('error handler', () => {
     expect(response.statusCode).toBe(500)
     expect(response.json()).toEqual({ error: 'Erro interno. Tente novamente em instantes.' })
     expect(logError).toHaveBeenCalledWith(expect.objectContaining({ err: expect.any(Error) }), expect.any(String))
+    expect(reportServerError).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('connection reset') }))
   })
 
   it('sends a 5xx PublicError with its own status and message, and logs it', async () => {
@@ -110,6 +116,7 @@ describe('error handler', () => {
     expect(response.statusCode).toBe(502)
     expect(response.json()).toEqual({ error: 'A IA não respondeu. Tente novamente.' })
     expect(logError).toHaveBeenCalledOnce()
+    expect(reportServerError).toHaveBeenCalledOnce()
   })
 
   it('sends a PublicError with its own status and message', async () => {
@@ -118,6 +125,7 @@ describe('error handler', () => {
 
     expect(response.statusCode).toBe(409)
     expect(response.json()).toEqual({ error: 'Esse plano já foi concluído.' })
+    expect(reportServerError).not.toHaveBeenCalled()
     expect(logError).not.toHaveBeenCalled()
   })
 

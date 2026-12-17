@@ -15,7 +15,7 @@ vi.mock('../lib/supabase-server', () => ({
   createSupabaseMiddlewareClient: () => ({ auth: { getSession: mockGetSession } }),
 }))
 
-import { proxy } from '../proxy'
+import { config, proxy } from '../proxy'
 
 const nonceOf = (policy: string | null): string | undefined => policy?.match(/'nonce-([^']+)'/)?.[1]
 
@@ -66,5 +66,13 @@ describe('proxy', () => {
     mockGetSession.mockResolvedValueOnce({ data: { session: { user: { id: 'u1' } } } })
     const response = await proxy(new NextRequest(`http://localhost:3000/login?next=${encodeURIComponent('//evil.example')}`))
     expect(response.headers.get('location')).toBe('http://localhost:3000/dashboard')
+  })
+
+  it('não passa pelo túnel de monitoramento nem pelas rotas de API e auth', () => {
+    const [matcher] = config.matcher
+    const matches = (path: string): boolean => new RegExp(`^${matcher}$`).test(path)
+    expect(matches('/monitoring')).toBe(false)
+    expect(matches('/api/plans')).toBe(false)
+    expect(matches('/dashboard')).toBe(true)
   })
 })

@@ -39,6 +39,10 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon-key>
 NEXT_PUBLIC_API_URL=https://api.educarse-ia.com.br
 NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=<stripe-pk> (opcional por enquanto)
 NEXT_PUBLIC_TURNSTILE_SITE_KEY=<turnstile-site-key>
+NEXT_PUBLIC_SENTRY_DSN=<dsn do projeto Sentry "web">
+SENTRY_AUTH_TOKEN=<token de organização do Sentry, só para enviar source maps no build>
+SENTRY_ORG=<slug da organização no Sentry>
+SENTRY_PROJECT=<slug do projeto "web">
 ```
 
 `NEXT_PUBLIC_TURNSTILE_SITE_KEY` é a site key do widget Turnstile (Cloudflare → Turnstile). A secret key do mesmo widget vai no Supabase (Authentication → Attack Protection → Captcha). Ordem para ligar o CAPTCHA: definir a variável na Vercel, publicar o web, e só então ativar o CAPTCHA no Supabase. Sem a variável o login não mostra o widget, e com o CAPTCHA ativo no Supabase isso bloqueia login, cadastro e redefinição de senha.
@@ -89,6 +93,7 @@ STRIPE_PRICE_ID_PRO=price_1TgcXKLt6PKI7uHGJsP6kaLS     # R$29,90/mês
 STRIPE_PRICE_ID_MAX=price_1TgcXLLt6PKI7uHG5cYbDeo9     # R$249,90/ano
 STRIPE_PRICE_ID_BETA=price_1TgcXMLt6PKI7uHGLO3N1x6B    # R$14,90/mês
 YOUTUBE_API_KEY=<key> (opcional, degrada graciosamente)
+SENTRY_DSN=<dsn do projeto Sentry "api">
 ```
 
 **Portal de assinatura (Stripe):** quem já assina é levado ao Customer Portal em vez de abrir um
@@ -126,7 +131,31 @@ Os valores exatos de CNAME serão fornecidos pela Vercel e Railway nos passos an
 
 ---
 
-## 5. Checklist pós-deploy
+## 5. Monitoramento de erros e uptime
+
+**Erros (Sentry, plano Developer gratuito):** dois projetos, `web` (Next.js) e `api` (Node).
+- Web: `NEXT_PUBLIC_SENTRY_DSN` na Vercel (Production e Preview). Os erros do navegador vão para
+  `/monitoring` no próprio site, que os repassa ao Sentry: a CSP não precisa liberar o host do
+  Sentry. Release e ambiente vêm de `NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA` e `NEXT_PUBLIC_VERCEL_ENV`
+  (Vercel → Settings → Environment Variables → "Automatically expose System Environment Variables"
+  ligado). `SENTRY_AUTH_TOKEN`, `SENTRY_ORG` e `SENTRY_PROJECT` só servem para enviar os source maps
+  no build; sem eles o build passa e os stack traces ficam minificados.
+- API: `SENTRY_DSN` na Railway. Release e ambiente vêm de `RAILWAY_GIT_COMMIT_SHA` e
+  `RAILWAY_ENVIRONMENT_NAME`. Só erros 5xx são enviados.
+- LGPD: os eventos não levam corpo da requisição, cookies, headers de autenticação, query string,
+  usuário nem variáveis locais; e-mails nas mensagens viram `[email]`. Sem session replay e sem
+  tracing. Ao mudar o SDK, a configuração em `lib/monitoring.ts` (web e api) falha no build se
+  surgir uma categoria nova de dado coletado.
+- Alertas: Sentry → Alerts → "A new issue is created" por e-mail, nos dois projetos.
+- Sem DSN (dev local, CI, testes) nada é enviado.
+
+**Uptime (Better Stack, plano gratuito):** monitor HTTP em `https://api.educarse-ia.com.br/health`
+esperando status 200, a cada 3 min, alerta por e-mail. Para testar, pare o service na Railway
+(ou aponte o monitor para uma URL que responda 404) e confira o e-mail.
+
+---
+
+## 6. Checklist pós-deploy
 
 - [ ] `https://educarse-ia.com.br` carrega a landing page
 - [ ] `https://api.educarse-ia.com.br/health` retorna `{"status":"ok"}`
@@ -134,6 +163,8 @@ Os valores exatos de CNAME serão fornecidos pela Vercel e Railway nos passos an
 - [ ] Criar plano funciona (API recebe request, Claude responde)
 - [ ] CORS permite requests do frontend para a API
 - [ ] SSL/HTTPS ativo em ambos os domínios (automático pela Vercel e Railway)
+- [ ] Um erro de teste do web e um da API aparecem no Sentry com release e ambiente
+- [ ] O monitor de `/health` está verde no Better Stack
 
 ---
 
