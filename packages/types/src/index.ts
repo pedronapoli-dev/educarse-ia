@@ -298,6 +298,23 @@ export interface Exercise {
   created_at:       string
 }
 
+// The answer key, revealed only after the student's own answer is saved:
+// reading it beforehand would turn retrieval practice into recognition.
+export type ExerciseAnswerKey = Pick<Exercise, 'answer' | 'explanation'>
+
+type ExerciseQuestion = Omit<Exercise, 'answer' | 'explanation' | 'user_answer' | 'answered_at'>
+
+/** An exercise as the API sends it to the student. */
+export type StudentExercise =
+  | (ExerciseQuestion & { user_answer: null; answered_at: null })
+  | (ExerciseQuestion & ExerciseAnswerKey & { user_answer: string; answered_at: string })
+
+/** PATCH /api/exercises/:id/answer: only the first answer counts, so `user_answer` may differ from the one just sent. */
+export interface ExerciseAnswerResult extends ExerciseAnswerKey {
+  user_answer: string
+  correct:     boolean
+}
+
 export interface StudySession {
   id:               string
   user_id:          string

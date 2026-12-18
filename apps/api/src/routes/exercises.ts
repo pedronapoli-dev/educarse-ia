@@ -1,8 +1,9 @@
 import { FastifyPluginAsync } from 'fastify'
-import type { PlanPhase } from '@educarseia/types'
+import type { Exercise, PlanPhase } from '@educarseia/types'
 import { supabase } from '../lib/supabase'
 import { getUserId } from '../plugins/auth'
 import { generateAndSaveExercises, answerExercise } from '../services/exerciseService'
+import { toStudentExercise } from '../lib/student-exercise'
 import { checkAndIncrementApiCall, getUserPlan, runWithApiCallRefund } from '../lib/limits'
 import { isPlanOwnedByUser } from '../lib/plan-ownership'
 import { ID_PARAMS_SCHEMA, LABEL_SCHEMA, REQUIRED_LABEL_SCHEMA, UUID_SCHEMA } from '../lib/request-schemas'
@@ -40,15 +41,11 @@ export const exercisesRoutes: FastifyPluginAsync = async (fastify) => {
     const { data, error } = await supabase.from('exercises').select('*')
       .eq('plan_id', request.query.plan_id).eq('user_id', userId).order('created_at', { ascending: true })
     if (error) throw error
-    return { exercises: data }
+    return { exercises: (data as Exercise[]).map(toStudentExercise) }
   })
 
   fastify.patch<{ Params: { id: string }; Body: { answer: string } }>('/:id/answer', {
     preHandler: [fastify.authenticate],
     schema: { params: ID_PARAMS_SCHEMA, body: { type: 'object', required: ['answer'], properties: { answer: { type: 'string', enum: ['a', 'b', 'c', 'd'] } } } },
-  }, async (request) => {
-    const userId   = getUserId(request)
-    const exercise = await answerExercise(userId, request.params.id, request.body.answer)
-    return { correct: exercise.answer === request.body.answer, answer: exercise.answer, explanation: exercise.explanation }
-  })
+  }, async (request) => answerExercise(getUserId(request), request.params.id, request.body.answer))
 }
