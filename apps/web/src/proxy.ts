@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createSupabaseMiddlewareClient } from './lib/supabase-server'
 import { buildContentSecurityPolicy, createNonce } from './lib/security-headers'
 import { getSafeRedirectPath } from './lib/safe-redirect'
+import { PUBLIC_PATHS } from './lib/public-paths'
 
-const PUBLIC_PATHS = ['/', '/login', '/termos', '/privacidade', '/planos']
 
 export const proxy = async (request: NextRequest): Promise<NextResponse> => {
   const contentSecurityPolicy = buildContentSecurityPolicy({
