@@ -56,7 +56,7 @@ const LoginPage = () => {
 
     if (mode === 'forgot') {
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: `${window.location.origin}/auth/callback?next=/auth/reset-password`,
+        redirectTo: `${window.location.origin}/auth/recovery`,
         captchaToken: usedCaptchaToken,
       })
       if (error) { setError(translateAuthError(error.message)); setIsLoading(false); return }
@@ -70,7 +70,7 @@ const LoginPage = () => {
       email,
       password,
       options: {
-        emailRedirectTo: `${window.location.origin}/auth/callback?next=/dashboard`,
+        emailRedirectTo: `${window.location.origin}/auth/callback`,
         captchaToken: usedCaptchaToken,
       },
     })
