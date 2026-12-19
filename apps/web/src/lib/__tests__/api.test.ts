@@ -12,7 +12,7 @@ vi.mock('../supabase', () => ({
   }),
 }))
 
-import { ApiAuthError, ApiError, ApiLimitError, plansApi, subjectsApi } from '../api'
+import { accountApi, ApiAuthError, ApiError, ApiLimitError, plansApi, subjectsApi } from '../api'
 
 const respondWith = (status: number, body: unknown) =>
   vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify(body), { status }))
@@ -54,6 +54,21 @@ describe('subjectsApi.uploadPdf', () => {
 
     expect(error).toBeInstanceOf(ApiError)
     expect(error).toMatchObject({ status: 422, code: 'PDF_SCANNED', message: 'Parece escaneado.', hint: 'Cole o texto.' })
+  })
+})
+
+const headersOf = (call: number): Record<string, string> =>
+  (vi.mocked(fetch).mock.calls[call][1]?.headers ?? {}) as Record<string, string>
+
+describe('Content-Type', () => {
+  it('não manda Content-Type JSON em chamadas sem corpo, que a API recusa com 400', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 204 }))
+
+    await accountApi.delete()
+
+    expect(vi.mocked(fetch).mock.calls[0][1]?.method).toBe('DELETE')
+    expect(headersOf(0)['Content-Type']).toBeUndefined()
+    expect(authorizationOf(0)).toBe('Bearer expired-token')
   })
 })
 
