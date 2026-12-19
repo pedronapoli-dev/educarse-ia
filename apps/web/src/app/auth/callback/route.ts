@@ -1,19 +1,11 @@
-import { NextRequest, NextResponse } from 'next/server'
-import { createSupabaseRouteHandlerClient } from '@/lib/supabase-route'
+import type { NextRequest } from 'next/server'
+import { exchangeCodeAndRedirect } from '@/lib/auth-callback'
 import { getSafeRedirectPath } from '@/lib/safe-redirect'
 
-export async function GET(request: NextRequest) {
+// Email confirmation link. Supabase only honors a redirect URL that matches its allow-list,
+// and the ones sent in emails carry no query string, so `next` only serves links already sent.
+export const GET = (request: NextRequest) => {
   const { searchParams, origin } = request.nextUrl
-  const code = searchParams.get('code')
-  const redirectTo = getSafeRedirectPath(searchParams.get('next'), origin, '/dashboard')
-
-  if (code) {
-    const supabase = await createSupabaseRouteHandlerClient()
-    const { error } = await supabase.auth.exchangeCodeForSession(code)
-    if (!error) {
-      return NextResponse.redirect(new URL(redirectTo, origin))
-    }
-  }
-
-  return NextResponse.redirect(new URL('/login?error=auth_callback_failed', origin))
+  const destination = getSafeRedirectPath(searchParams.get('next'), origin, '/dashboard')
+  return exchangeCodeAndRedirect(request, destination)
 }
