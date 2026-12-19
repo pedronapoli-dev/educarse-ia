@@ -16,7 +16,7 @@ const TermosPage = () => {
         </Link>
 
         <h1 className="mt-6 font-display text-2xl font-bold text-text sm:text-3xl">Termos de Uso</h1>
-        <p className="mt-2 text-xs text-text-subtle">Última atualização: 12 de junho de 2026</p>
+        <p className="mt-2 text-xs text-text-subtle">Última atualização: 19 de dezembro de 2026</p>
 
         <div className="mt-8 space-y-8 text-sm leading-relaxed text-text-muted">
           <section>
@@ -24,9 +24,14 @@ const TermosPage = () => {
             <p className="mt-2">
               O educar-se-ia é um serviço que utiliza inteligência artificial para transformar ementas
               acadêmicas em planos de estudo personalizados, com exercícios, acompanhamento de progresso
-              e revisão espaçada. O serviço é operado por uma pessoa física, CPF{' '}
-              <span className="font-medium text-text">860.763.795-96</span>, doravante
-              &quot;educar-se-ia&quot; ou &quot;nós&quot;.
+              e revisão espaçada. O serviço é operado por uma pessoa física,{' '}
+              <span className="font-medium text-text">Pedro Napoli Cordeiro Valença</span>, CPF{' '}
+              <span className="font-medium text-text">860.763.795-96</span>, com endereço em{' '}
+              <span className="font-medium text-text">Rua Amazonas, 102, Cabula</span>, doravante
+              &quot;educar-se-ia&quot; ou &quot;nós&quot;. Contato:{' '}
+              <a href="mailto:contato@educarse-ia.com.br" className="underline hover:text-text">
+                contato@educarse-ia.com.br
+              </a>.
             </p>
           </section>
 
@@ -49,12 +54,39 @@ const TermosPage = () => {
               processados pela Stripe e cobrados de forma recorrente (mensal ou anual, conforme o plano
               escolhido). Você pode cancelar sua assinatura a qualquer momento; o cancelamento interrompe
               cobranças futuras, e o acesso aos recursos do plano pago continua até o fim do período já
-              pago. Não há reembolso de períodos parciais, salvo disposição legal em contrário.
+              pago. Não há reembolso de períodos parciais, salvo nos casos previstos em lei.
+            </p>
+            <p className="mt-2">
+              <span className="font-medium text-text">Direito de arrependimento.</span> Por se tratar de
+              contratação pela internet, você pode desistir da assinatura em até 7 (sete) dias corridos
+              após a contratação, com reembolso integral, conforme o art. 49 do Código de Defesa do
+              Consumidor. Para exercer esse direito, envie um email para{' '}
+              <a href="mailto:contato@educarse-ia.com.br" className="underline hover:text-text">
+                contato@educarse-ia.com.br
+              </a>{' '}
+              a partir do email da sua conta; o reembolso é feito pela Stripe, no mesmo meio de pagamento
+              usado na compra.
+            </p>
+            <p className="mt-2">
+              <span className="font-medium text-text">Alteração de preços.</span> Avisaremos você por
+              email com pelo menos 30 (trinta) dias de antecedência antes de qualquer reajuste de preço
+              de assinatura recorrente. Se não concordar, você pode cancelar antes de o novo valor
+              passar a valer.
             </p>
           </section>
 
           <section>
-            <h2 className="text-lg font-bold text-text">4. Conteúdo gerado por inteligência artificial</h2>
+            <h2 className="text-lg font-bold text-text">4. Fase beta</h2>
+            <p className="mt-2">
+              O educar-se-ia está em fase beta (de testes). Recursos, limites de uso e preços podem mudar,
+              o serviço pode ficar indisponível e há risco de perda de dados; recomendamos manter cópia do
+              que for importante para você. Quem contratar a oferta beta (R$ 14,90/mês) mantém esse valor
+              enquanto a assinatura permanecer ativa, mesmo após o fim do beta.
+            </p>
+          </section>
+
+          <section>
+            <h2 className="text-lg font-bold text-text">5. Conteúdo gerado por inteligência artificial</h2>
             <p className="mt-2">
               Os planos de estudo, exercícios, diagnósticos e recomendações são gerados automaticamente
               por modelos de IA com base nas informações que você envia (como ementas e respostas).
@@ -65,7 +97,7 @@ const TermosPage = () => {
           </section>
 
           <section>
-            <h2 className="text-lg font-bold text-text">5. Uso aceitável e conteúdo enviado</h2>
+            <h2 className="text-lg font-bold text-text">6. Uso aceitável e conteúdo enviado</h2>
             <p className="mt-2">
               Você é responsável pelo conteúdo que envia (ementas, textos, respostas de exercícios) e
               garante que possui o direito de compartilhá-lo. É proibido usar o educar-se-ia para enviar
@@ -75,7 +107,7 @@ const TermosPage = () => {
           </section>
 
           <section>
-            <h2 className="text-lg font-bold text-text">6. Limitação de responsabilidade</h2>
+            <h2 className="text-lg font-bold text-text">7. Limitação de responsabilidade</h2>
             <p className="mt-2">
               O educar-se-ia é fornecido &quot;como está&quot;, sem garantias de disponibilidade
               ininterrupta ou de resultados específicos de aprendizagem. Na máxima extensão permitida pela
@@ -85,7 +117,7 @@ const TermosPage = () => {
           </section>
 
           <section>
-            <h2 className="text-lg font-bold text-text">7. Alterações nestes termos</h2>
+            <h2 className="text-lg font-bold text-text">8. Alterações nestes termos</h2>
             <p className="mt-2">
               Podemos atualizar estes Termos de Uso periodicamente para refletir mudanças no serviço ou em
               requisitos legais. A versão vigente estará sempre disponível nesta página, com a data da
@@ -94,7 +126,7 @@ const TermosPage = () => {
           </section>
 
           <section>
-            <h2 className="text-lg font-bold text-text">8. Lei aplicável e foro</h2>
+            <h2 className="text-lg font-bold text-text">9. Lei aplicável e foro</h2>
             <p className="mt-2">
               Estes termos são regidos pelas leis da República Federativa do Brasil. Fica eleito o foro da
               comarca de <span className="font-medium text-text">Salvador/Bahia</span> para dirimir
@@ -103,7 +135,7 @@ const TermosPage = () => {
           </section>
 
           <section>
-            <h2 className="text-lg font-bold text-text">9. Contato</h2>
+            <h2 className="text-lg font-bold text-text">10. Contato</h2>
             <p className="mt-2">
               Dúvidas sobre estes termos podem ser enviadas para{' '}
               <a href="mailto:contato@educarse-ia.com.br" className="underline hover:text-text">

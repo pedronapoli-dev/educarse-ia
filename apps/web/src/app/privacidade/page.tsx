@@ -16,7 +16,7 @@ const PrivacidadePage = () => {
         </Link>
 
         <h1 className="mt-6 font-display text-2xl font-bold text-text sm:text-3xl">Política de Privacidade</h1>
-        <p className="mt-2 text-xs text-text-subtle">Última atualização: 12 de junho de 2026</p>
+        <p className="mt-2 text-xs text-text-subtle">Última atualização: 19 de dezembro de 2026</p>
 
         <div className="mt-8 space-y-8 text-sm leading-relaxed text-text-muted">
           <section>
@@ -27,11 +27,25 @@ const PrivacidadePage = () => {
           </section>
 
           <section>
+            <h2 className="text-lg font-bold text-text">Controlador e contato</h2>
+            <p className="mt-2">
+              O controlador dos dados é <span className="font-medium text-text">Pedro Napoli Cordeiro Valença</span>,
+              pessoa física, CPF <span className="font-medium text-text">860.763.795-96</span>, que também
+              atua como encarregado pelo tratamento de dados pessoais (art. 41 da LGPD). O canal para
+              exercer seus direitos e tirar dúvidas é{' '}
+              <a href="mailto:contato@educarse-ia.com.br" className="underline hover:text-text">
+                contato@educarse-ia.com.br
+              </a>.
+            </p>
+          </section>
+
+          <section>
             <h2 className="text-lg font-bold text-text">1. Dados que coletamos</h2>
             <ul className="mt-2 list-disc space-y-1.5 pl-5">
               <li><span className="font-medium text-text">Cadastro:</span> email e senha. Opcionalmente, nome, universidade, curso e semestre.</li>
               <li><span className="font-medium text-text">Conteúdo de estudo:</span> ementas enviadas (PDF ou texto), planos de estudo gerados, exercícios e suas respostas, check-ins de progresso.</li>
               <li><span className="font-medium text-text">Uso do serviço:</span> número de planos criados e de chamadas de IA realizadas, usados para aplicar os limites do seu plano.</li>
+              <li><span className="font-medium text-text">Dados técnicos:</span> endereço IP (usado para limitar requisições e proteger o serviço contra abuso), registros de acesso dos servidores e relatórios de erro. Os relatórios de erro não incluem o conteúdo dos seus estudos e têm dados pessoais removidos antes do envio.</li>
               <li><span className="font-medium text-text">Pagamento:</span> dados de cobrança são processados diretamente pela Stripe — não armazenamos números de cartão.</li>
             </ul>
           </section>
@@ -46,6 +60,13 @@ const PrivacidadePage = () => {
               <li>Aplicar os limites de uso do seu plano e exibir avisos de uso;</li>
               <li>Melhorar a qualidade e a confiabilidade do serviço.</li>
             </ul>
+            <p className="mt-4">Bases legais (LGPD, art. 7º):</p>
+            <ul className="mt-2 list-disc space-y-1.5 pl-5">
+              <li><span className="font-medium text-text">Execução de contrato</span> (art. 7º, V) — conta, geração de planos e exercícios, limites do plano, cobrança e assinatura;</li>
+              <li><span className="font-medium text-text">Legítimo interesse</span> (art. 7º, IX) — segurança, prevenção a abuso, registros de acesso e monitoramento de erros e de disponibilidade;</li>
+              <li><span className="font-medium text-text">Obrigação legal</span> (art. 7º, II) — guarda de registros de cobrança e de acesso exigidos por lei;</li>
+              <li><span className="font-medium text-text">Consentimento</span> (art. 7º, I) — apenas para o que for opcional, como o envio de feedback.</li>
+            </ul>
           </section>
 
           <section>
@@ -58,17 +79,43 @@ const PrivacidadePage = () => {
               <li><span className="font-medium text-text">Supabase</span> — banco de dados, autenticação e hospedagem dos seus dados;</li>
               <li><span className="font-medium text-text">Stripe</span> — processamento de pagamentos e gestão de assinaturas;</li>
               <li><span className="font-medium text-text">Anthropic (Claude API)</span> — geração de planos, exercícios e diagnósticos por IA. As ementas e respostas que você envia são processadas pela Anthropic para gerar esse conteúdo;</li>
+              <li><span className="font-medium text-text">Vercel</span> — hospedagem do site, incluindo registros de requisição;</li>
+              <li><span className="font-medium text-text">Railway</span> — hospedagem da API, incluindo registros de servidor;</li>
+              <li><span className="font-medium text-text">Sentry</span> — monitoramento de erros, sem conteúdo de estudo e com dados pessoais removidos;</li>
+              <li><span className="font-medium text-text">Better Stack</span> — monitoramento de disponibilidade, que não envolve dados de usuários;</li>
+              <li><span className="font-medium text-text">Cloudflare Turnstile</span> — verificação anti-robô no login e cadastro, que pode processar seu endereço IP e dados do navegador;</li>
+              <li><span className="font-medium text-text">Discord</span> — recebimento de feedback que você optar por enviar, sujeito à política do Discord;</li>
               <li><span className="font-medium text-text">YouTube Data API</span> — quando habilitado, usado para sugerir vídeos educativos relacionados ao seu plano.</li>
             </ul>
+            <p className="mt-3">
+              <span className="font-medium text-text">Uso do conteúdo pela Anthropic:</span> o conteúdo que
+              enviamos pela API é usado para gerar a resposta e, conforme os termos comerciais da Anthropic
+              vigentes na data desta atualização, não é usado para treinar os modelos dela por padrão.
+            </p>
+          </section>
+
+          <section>
+            <h2 className="text-lg font-bold text-text">Transferência internacional</h2>
+            <p className="mt-2">
+              Supabase, Stripe, Anthropic, Vercel, Railway, Sentry, Cloudflare e Discord podem processar
+              dados fora do Brasil, inclusive nos Estados Unidos. Essa transferência ocorre por ser
+              necessária à execução do contrato com você e com base em garantias contratuais oferecidas
+              por esses operadores (LGPD, art. 33, II e IX).
+            </p>
           </section>
 
           <section>
             <h2 className="text-lg font-bold text-text">4. Retenção de dados</h2>
             <p className="mt-2">
               Seus dados são mantidos enquanto sua conta existir. Ao excluir sua conta pela página{' '}
-              <Link href="/conta" className="underline hover:text-text">Minha Conta</Link>, todos os
-              seus dados — perfil, disciplinas, planos, exercícios e sessões de estudo — são removidos
-              permanentemente de forma imediata.
+              <Link href="/conta" className="underline hover:text-text">Minha Conta</Link>, seus
+              dados — perfil, disciplinas, planos, exercícios e sessões de estudo — são removidos do
+              nosso banco de dados de forma imediata e permanente. Algumas cópias e registros seguem
+              regras próprias: registros de cobrança ficam com a Stripe pelo prazo exigido pela
+              legislação fiscal e contábil; cópias de segurança (backups) do banco de dados são
+              sobrescritas em ciclos periódicos; registros de servidor e de erro ficam nos provedores de
+              hospedagem e monitoramento por períodos curtos definidos por eles; e a Anthropic pode manter
+              o conteúdo enviado por um período limitado, conforme sua própria política.
             </p>
           </section>
 
@@ -87,8 +134,9 @@ const PrivacidadePage = () => {
             <h2 className="text-lg font-bold text-text">6. Cookies</h2>
             <p className="mt-2">
               Utilizamos apenas cookies essenciais de sessão, geridos pelo Supabase Auth, necessários para
-              manter você autenticado. Não utilizamos cookies de rastreamento, publicidade ou ferramentas
-              de análise de terceiros.
+              manter você autenticado. A verificação anti-robô do Cloudflare Turnstile pode usar
+              armazenamento do navegador apenas para fins de segurança. Não utilizamos cookies de
+              rastreamento, publicidade, análise de comportamento nem gravação de sessões.
             </p>
           </section>
 
