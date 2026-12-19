@@ -91,7 +91,8 @@ const throwApiError = async (response: Response): Promise<never> => {
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const response = await sendAuthorized(path, authHeader => ({
     method,
-    headers: { 'Content-Type': 'application/json', ...authHeader },
+    // Fastify recusa com 400 um Content-Type JSON sem corpo (ex.: DELETE), então ele só vai com corpo
+    headers: body ? { 'Content-Type': 'application/json', ...authHeader } : authHeader,
     body: body ? JSON.stringify(body) : undefined,
   }))
   if (!response.ok) return throwApiError(response)
