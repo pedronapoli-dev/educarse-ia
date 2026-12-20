@@ -16,7 +16,7 @@ const PrivacidadePage = () => {
         </Link>
 
         <h1 className="mt-6 font-display text-2xl font-bold text-text sm:text-3xl">Política de Privacidade</h1>
-        <p className="mt-2 text-xs text-text-subtle">Última atualização: 19 de dezembro de 2026</p>
+        <p className="mt-2 text-xs text-text-subtle">Última atualização: 20 de dezembro de 2026</p>
 
         <div className="mt-8 space-y-8 text-sm leading-relaxed text-text-muted">
           <section>
@@ -43,7 +43,7 @@ const PrivacidadePage = () => {
             <h2 className="text-lg font-bold text-text">1. Dados que coletamos</h2>
             <ul className="mt-2 list-disc space-y-1.5 pl-5">
               <li><span className="font-medium text-text">Cadastro:</span> email e senha. Opcionalmente, nome, universidade, curso e semestre.</li>
-              <li><span className="font-medium text-text">Conteúdo de estudo:</span> ementas enviadas (PDF ou texto), planos de estudo gerados, exercícios e suas respostas, check-ins de progresso.</li>
+              <li><span className="font-medium text-text">Conteúdo de estudo:</span> ementas enviadas (PDF ou texto), o objetivo de estudo que você informar, planos de estudo gerados, exercícios, suas respostas e interações com eles (como a alternativa escolhida e o uso de dicas), check-ins de progresso.</li>
               <li><span className="font-medium text-text">Uso do serviço:</span> número de planos criados e de chamadas de IA realizadas, usados para aplicar os limites do seu plano.</li>
               <li><span className="font-medium text-text">Dados técnicos:</span> endereço IP (usado para limitar requisições e proteger o serviço contra abuso), registros de acesso dos servidores e relatórios de erro. Os relatórios de erro não incluem o conteúdo dos seus estudos e têm dados pessoais removidos antes do envio.</li>
               <li><span className="font-medium text-text">Pagamento:</span> dados de cobrança são processados diretamente pela Stripe — não armazenamos números de cartão.</li>
@@ -58,12 +58,13 @@ const PrivacidadePage = () => {
               <li>Gerar planos de estudo, exercícios, diagnósticos e recalibrações personalizados via IA;</li>
               <li>Processar pagamentos e gerenciar sua assinatura;</li>
               <li>Aplicar os limites de uso do seu plano e exibir avisos de uso;</li>
-              <li>Melhorar a qualidade e a confiabilidade do serviço.</li>
+              <li>Melhorar a qualidade e a confiabilidade do serviço;</li>
+              <li>Reaproveitar exercícios gerados, sem seus dados pessoais, para outros estudantes do mesmo tópico, e calcular estatísticas agregadas de desempenho por exercício para identificar e retirar questões ruins (veja a seção &quot;Reaproveitamento de exercícios e estatísticas&quot;).</li>
             </ul>
             <p className="mt-4">Bases legais (LGPD, art. 7º):</p>
             <ul className="mt-2 list-disc space-y-1.5 pl-5">
               <li><span className="font-medium text-text">Execução de contrato</span> (art. 7º, V) — conta, geração de planos e exercícios, limites do plano, cobrança e assinatura;</li>
-              <li><span className="font-medium text-text">Legítimo interesse</span> (art. 7º, IX) — segurança, prevenção a abuso, registros de acesso e monitoramento de erros e de disponibilidade;</li>
+              <li><span className="font-medium text-text">Legítimo interesse</span> (art. 7º, IX) — segurança, prevenção a abuso, registros de acesso, monitoramento de erros e de disponibilidade, e o reaproveitamento de exercícios e as estatísticas agregadas descritos acima (nesse caso, você pode se opor, como explicado na seção &quot;Reaproveitamento de exercícios e estatísticas&quot;);</li>
               <li><span className="font-medium text-text">Obrigação legal</span> (art. 7º, II) — guarda de registros de cobrança e de acesso exigidos por lei;</li>
               <li><span className="font-medium text-text">Consentimento</span> (art. 7º, I) — apenas para o que for opcional, como o envio de feedback.</li>
             </ul>
@@ -95,6 +96,31 @@ const PrivacidadePage = () => {
           </section>
 
           <section>
+            <h2 className="text-lg font-bold text-text">Reaproveitamento de exercícios e estatísticas</h2>
+            <p className="mt-2">
+              Para reduzir custos e melhorar a qualidade das questões, os exercícios gerados para você
+              podem ser oferecidos a outros estudantes que estejam estudando o mesmo tópico.
+            </p>
+            <ul className="mt-2 list-disc space-y-1.5 pl-5">
+              <li><span className="font-medium text-text">O que pode ser reaproveitado:</span> o enunciado, as alternativas, o gabarito, a explicação e a dica do exercício, apenas para tópicos comuns a vários estudantes. Antes disso, verificamos que o texto não contém dados pessoais nem trechos copiados da sua ementa.</li>
+              <li><span className="font-medium text-text">O que nunca é compartilhado com outros estudantes:</span> sua ementa, seu objetivo de estudo, seu nome, email, suas respostas e qualquer informação que ligue o exercício à sua conta.</li>
+              <li><span className="font-medium text-text">Estatísticas:</span> contamos, de forma agregada, quantos estudantes acertaram cada exercício, quais alternativas escolheram e se usaram a dica. Esses números não identificam ninguém e servem para retirar ou substituir exercícios errados, ambíguos ou ruins.</li>
+              <li><span className="font-medium text-text">Vínculo interno:</span> mantemos internamente, e apenas no servidor, a ligação entre um exercício reaproveitado e a conta de origem, para podermos retirá-lo se houver pedido de oposição ou de retirada.</li>
+            </ul>
+            <p className="mt-3">
+              <span className="font-medium text-text">Como se opor.</span> Você pode pedir, a qualquer
+              momento, que o conteúdo da sua conta não seja usado para gerar exercícios reaproveitáveis.
+              Basta escrever para{' '}
+              <a href="mailto:contato@educarse-ia.com.br" className="underline hover:text-text">
+                contato@educarse-ia.com.br
+              </a>{' '}
+              a partir do email da sua conta. Ao receber o pedido, deixamos de usar seu conteúdo para
+              esse fim e retiramos os exercícios que foram gerados a partir dele. A oposição não afeta o
+              uso normal do serviço.
+            </p>
+          </section>
+
+          <section>
             <h2 className="text-lg font-bold text-text">Transferência internacional</h2>
             <p className="mt-2">
               Supabase, Stripe, Anthropic, Vercel, Railway, Sentry, Cloudflare e Discord podem processar
@@ -110,7 +136,9 @@ const PrivacidadePage = () => {
               Seus dados são mantidos enquanto sua conta existir. Ao excluir sua conta pela página{' '}
               <Link href="/conta" className="underline hover:text-text">Minha Conta</Link>, seus
               dados — perfil, disciplinas, planos, exercícios e sessões de estudo — são removidos do
-              nosso banco de dados de forma imediata e permanente. Algumas cópias e registros seguem
+              nosso banco de dados de forma imediata e permanente. Permanecem apenas os exercícios já
+              reaproveitados para outros estudantes e as estatísticas agregadas, que não contêm dados
+              pessoais, e o vínculo interno deles com a sua conta é apagado. Algumas cópias e registros seguem
               regras próprias: registros de cobrança ficam com a Stripe pelo prazo exigido pela
               legislação fiscal e contábil; cópias de segurança (backups) do banco de dados são
               sobrescritas em ciclos periódicos; registros de servidor e de erro ficam nos provedores de
@@ -126,6 +154,7 @@ const PrivacidadePage = () => {
               <li><span className="font-medium text-text">Acesso e correção</span> — visualizar e atualizar seus dados de cadastro pela página <Link href="/conta" className="underline hover:text-text">Minha Conta</Link>;</li>
               <li><span className="font-medium text-text">Exclusão</span> — apagar permanentemente sua conta e todos os dados associados, também em <Link href="/conta" className="underline hover:text-text">Minha Conta</Link>;</li>
               <li><span className="font-medium text-text">Portabilidade</span> — solicitar uma cópia dos seus dados entrando em contato pelo email abaixo;</li>
+              <li><span className="font-medium text-text">Oposição</span> — se opor ao uso do conteúdo da sua conta para gerar exercícios reaproveitáveis, conforme a seção acima;</li>
               <li><span className="font-medium text-text">Revogação de consentimento</span> — a qualquer momento, encerrando sua conta.</li>
             </ul>
           </section>
