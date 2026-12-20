@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { CheckCircle2, Circle, Dumbbell, BookOpen, RotateCcw, Zap, ChevronDown } from 'lucide-react'
 import { BloomBadge } from '@/components/BloomBadge'
+import { LinkifiedText } from '@/components/LinkifiedText'
 import { cn } from '@/lib/utils'
 import type { ScheduleDay } from '@/types'
 
@@ -26,6 +27,7 @@ export const DayItem = ({
   onPractice: () => void
 }) => {
   const [masteryOpen, setMasteryOpen] = useState(false)
+  const [confirming, setConfirming]   = useState(false)
   const cfg      = TYPE_CONFIG[day.type]
   const priority = PRIORITY_CONFIG[day.priority]
   const Icon     = cfg.icon
@@ -39,8 +41,8 @@ export const DayItem = ({
 
         {/* Complete toggle */}
         <button
-          onClick={onComplete}
-          disabled={day.completed}
+          onClick={() => setConfirming(true)}
+          disabled={day.completed || confirming}
           className="mt-0.5 flex-shrink-0 transition-transform hover:scale-110 disabled:cursor-default disabled:hover:scale-100"
           aria-label={day.completed ? 'Concluído' : 'Marcar como concluído'}
         >
@@ -100,10 +102,31 @@ export const DayItem = ({
             </div>
           )}
 
+          {/* Confirmação: concluir é definitivo (sessões, cronograma e SM-2 andam juntos) */}
+          {confirming && !day.completed && (
+            <div role="alertdialog" aria-label="Confirmar conclusão" className="mt-2 rounded-md border border-warning-border bg-warning-soft px-3 py-2.5 text-xs text-on-warning-soft">
+              <p className="leading-relaxed">
+                Ao concluir este dia, a ação <strong>não pode ser desfeita</strong>. Confirme só se você já estudou o conteúdo.
+              </p>
+              <div className="mt-2 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => { setConfirming(false); onComplete() }}
+                  className="btn-primary px-3 py-1 text-xs"
+                >
+                  Confirmar conclusão
+                </button>
+                <button type="button" onClick={() => setConfirming(false)} className="btn-ghost px-3 py-1 text-xs">
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Tip */}
           {day.tip && (
             <p className="mt-1.5 rounded-md bg-surface-muted px-2.5 py-1.5 text-xs leading-relaxed text-text-muted">
-              💡 {day.tip}
+              💡 <LinkifiedText text={day.tip} />
             </p>
           )}
         </div>
