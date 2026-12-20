@@ -20,7 +20,7 @@ const { mockGenerate, mockFrom, mockChain } = vi.hoisted(() => {
   chain.single = vi.fn()
   chain.maybeSingle = vi.fn()
   chain.then = vi.fn()
-  const mockFrom = vi.fn(() => chain)
+  const mockFrom = vi.fn((_table?: string) => chain)
   return { mockGenerate, mockFrom, mockChain: chain }
 })
 
@@ -170,9 +170,16 @@ describe('generateAndSaveExercises', () => {
 
 // ── Contexto da disciplina, embaralhamento e revisão ─────────────────────────
 
+// Captura as linhas gravadas em `exercises` e, à parte, a linha de contagem de `exercise_generation_log`.
 const capturingInsert = () => {
-  const captured: { rows: Array<Record<string, unknown>> } = { rows: [] }
-  mockChain.insert = vi.fn((rows: Array<Record<string, unknown>>) => { captured.rows = rows; return mockChain })
+  const captured: { rows: Array<Record<string, unknown>>; requestLog: unknown[] } = { rows: [], requestLog: [] }
+  let table = ''
+  mockFrom.mockImplementation((name: string) => { table = name; return mockChain })
+  mockChain.insert = vi.fn((rows: Array<Record<string, unknown>>) => {
+    if (table === 'exercise_generation_log') captured.requestLog.push(rows)
+    else captured.rows = rows
+    return mockChain
+  })
   mockChain.then = vi.fn((ok?: (v: { data: unknown; error: unknown }) => unknown) =>
     Promise.resolve({ data: captured.rows.map((row, index) => ({ ...savedExercise, ...row, id: `ex-${index}` })), error: null }).then(ok))
   return captured
@@ -239,6 +246,36 @@ describe('generateAndSaveExercises — posição da resposta', () => {
       const options = row.options as Array<{ key: string; text: string }>
       expect(options.find(option => option.key === row.answer)?.text).toBe(`certa ${index + 1}`)
     })
+  })
+})
+
+describe('generateAndSaveExercises — registro de uso', () => {
+  it('rotula a geração e a revisão e informa usuário e plano', async () => {
+    arrangeGeneration([mc('boa')]); capturingInsert()
+    await generateAndSaveExercises(baseParams)
+    const usage = { userId: 'u1', planId: 'plan-1' }
+    expect(mockGenerate.mock.calls[0][3]).toEqual({ operation: 'exercises:generate', ...usage })
+    expect(mockGenerate.mock.calls[1][3]).toEqual({ operation: 'exercises:review', ...usage })
+  })
+
+  it('registra quantas questões foram pedidas, geradas, descartadas pelo código, reprovadas e aceitas', async () => {
+    const withGiveaway = { ...mc('dica'), options: [{ key: 'a', text: 'igual' }, { key: 'b', text: 'igual' }, { key: 'c', text: 'outra' }, { key: 'd', text: 'mais uma' }] }
+    arrangeGeneration([mc('boa'), mc('fraca'), withGiveaway], JSON.stringify([{ index: 0, approve: true }, { index: 1, approve: false }]))
+    const captured = capturingInsert()
+    await generateAndSaveExercises({ ...baseParams, count: 3 })
+    await vi.waitFor(() => expect(captured.requestLog).toHaveLength(1))
+    expect(captured.requestLog[0]).toEqual({
+      user_id: 'u1', plan_id: 'plan-1', requested: 3, generated: 3,
+      dropped_by_checks: 1, rejected_by_review: 1, accepted: 1,
+    })
+  })
+
+  it('registra também a requisição em que o revisor reprova tudo', async () => {
+    arrangeGeneration([mc('1')], JSON.stringify([{ index: 0, approve: false }]))
+    const captured = capturingInsert()
+    await expect(generateAndSaveExercises(baseParams)).rejects.toMatchObject({ statusCode: 502 })
+    await vi.waitFor(() => expect(captured.requestLog).toHaveLength(1))
+    expect(captured.requestLog[0]).toMatchObject({ generated: 1, dropped_by_checks: 0, rejected_by_review: 1, accepted: 0 })
   })
 })
 

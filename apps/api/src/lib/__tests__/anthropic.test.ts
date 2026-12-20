@@ -13,8 +13,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 // ── Mock @anthropic-ai/sdk ────────────────────────────────────────────────────
 
-const { mockCreate } = vi.hoisted(() => ({
+const { mockCreate, mockInsert } = vi.hoisted(() => ({
   mockCreate: vi.fn(),
+  mockInsert: vi.fn(),
 }))
 
 vi.mock('@anthropic-ai/sdk', () => ({
@@ -29,7 +30,7 @@ vi.mock('@anthropic-ai/sdk', () => ({
 // Usage logging is a side effect; this unit suite must never reach a database.
 vi.mock('../supabase', () => ({
   supabase: {
-    from: () => ({ insert: () => Promise.resolve({ error: null }) }),
+    from: (table: string) => ({ insert: (row: unknown) => { mockInsert(table, row); return Promise.resolve({ error: null }) } }),
   },
 }))
 
@@ -54,6 +55,42 @@ const toolUseResponse = (toolName: string, toolId: string, input: unknown) => ({
 })
 
 beforeEach(() => { vi.clearAllMocks() })
+
+// ── usage log ─────────────────────────────────────────────────────────────────
+
+describe('usage log', () => {
+  it('grava o rótulo da operação, o usuário e o plano informados pelo chamador', async () => {
+    mockCreate.mockResolvedValueOnce(textResponse('{"ok":true}'))
+
+    await generate('system', 'user', 512, { operation: 'exercises:generate', userId: 'u1', planId: 'p1' })
+
+    expect(mockInsert).toHaveBeenCalledWith('token_usage_log', expect.objectContaining({
+      operation: 'exercises:generate', user_id: 'u1', plan_id: 'p1', input_tokens: 10, output_tokens: 20,
+    }))
+  })
+
+  it('mantém o rótulo antigo e deixa usuário e plano nulos quando o chamador não informa', async () => {
+    mockCreate.mockResolvedValueOnce(textResponse('{"ok":true}'))
+
+    await generate('system', 'user')
+
+    expect(mockInsert).toHaveBeenCalledWith('token_usage_log', expect.objectContaining({
+      operation: 'generate', user_id: null, plan_id: null,
+    }))
+  })
+
+  it('rotula o PDF e cada volta do loop com a operação do chamador', async () => {
+    mockCreate.mockResolvedValueOnce(textResponse('{"ok":true}'))
+    await generateFromPdf('system', 'user', 'AAAA', 8192, { operation: 'parse-subject:pdf' })
+
+    mockCreate.mockResolvedValueOnce(toolUseResponse('get_plan_context', 't1', {}))
+    mockCreate.mockResolvedValueOnce(textResponse('{"ok":true}'))
+    await generateWithTools('system', 'user', [], async () => ({}), 1024, 3, { operation: 'checkin', userId: 'u1', planId: 'p1' })
+
+    const operations = mockInsert.mock.calls.map(([, row]) => (row as { operation: string }).operation)
+    expect(operations).toEqual(['parse-subject:pdf', 'checkin', 'checkin'])
+  })
+})
 
 // ── parseJsonResponse ─────────────────────────────────────────────────────────
 

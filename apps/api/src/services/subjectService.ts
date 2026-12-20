@@ -248,7 +248,7 @@ function smartTruncate(text: string, maxChars = MAX_CHARS_FOR_EXTRACTOR): string
  */
 const runSemanticCompletion = async (partial: PartialParsedSubject): Promise<ParsedSubject> => {
   const userPrompt = semanticCompletionPrompt(partial, 1)
-  const response   = await generate(SEMANTIC_COMPLETION_SYSTEM, userPrompt, 8192)
+  const response   = await generate(SEMANTIC_COMPLETION_SYSTEM, userPrompt, 8192, { operation: 'parse-subject:complete' })
   const raw        = parseJsonResponse<ParsedSubject | ParsedSubject[]>(response, 'ementa')
   const [subject]  = Array.isArray(raw) ? raw : [raw]
   if (!subject) throw new Error('IA retornou lista vazia de ementas.')
