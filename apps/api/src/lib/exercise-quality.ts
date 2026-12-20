@@ -6,10 +6,23 @@ import type { GeneratedExercise } from './ai-output'
 
 export type RandomSource = () => number
 
-export type Giveaway = 'duplicate-options' | 'correct-option-much-longer'
+export type Giveaway =
+  | 'duplicate-options'
+  | 'correct-option-much-longer'
+  | 'all-or-none-of-the-above'
+  | 'absolute-words-in-distractors'
+  | 'answer-in-stem'
 
 const MIN_LONG_CORRECT_CHARS = 40
 const GIVEAWAY_LENGTH_RATIO  = 2
+// Os limites abaixo são hipóteses de projeto (a regra vem de Haladyna et al., 2002; o número não).
+const MIN_ABSOLUTE_DISTRACTORS = 2
+const MIN_STEM_ANSWER_CHARS    = 20
+const NEAR_DUPLICATE_SIMILARITY = 0.7
+const MIN_WORDS_TO_COMPARE      = 5
+
+const ALL_OR_NONE_OF_THE_ABOVE = /(?<![\p{L}])(todas|nenhuma)\s+(as\s+|das\s+)?(anteriores|alternativas|opções|acima)(?![\p{L}])/iu
+const ABSOLUTE_WORDS = /(?<![\p{L}])(sempre|nunca|jamais|todos|todas|nenhum|nenhuma|apenas|somente|exclusivamente|totalmente|completamente|absolutamente)(?![\p{L}])/iu
 
 const hasChoices = (exercise: GeneratedExercise): boolean => exercise.options.length >= 2
 
@@ -59,5 +72,36 @@ export const findGiveaways = (exercise: GeneratedExercise): Giveaway[] => {
   if (correct && correct.text.length >= MIN_LONG_CORRECT_CHARS && correct.text.length > GIVEAWAY_LENGTH_RATIO * longestOther)
     giveaways.push('correct-option-much-longer')
 
+  if (exercise.options.some(option => ALL_OR_NONE_OF_THE_ABOVE.test(option.text))) giveaways.push('all-or-none-of-the-above')
+
+  // Quem sabe eliminar "sempre/nunca" acerta sem conhecer o conteúdo: só pesa quando a correta é a única sem eles.
+  const absoluteDistractors = exercise.options.filter(option => option !== correct && ABSOLUTE_WORDS.test(option.text))
+  if (correct && !ABSOLUTE_WORDS.test(correct.text) && absoluteDistractors.length >= MIN_ABSOLUTE_DISTRACTORS)
+    giveaways.push('absolute-words-in-distractors')
+
+  const normalizedCorrect = correct ? normalizeText(correct.text) : ''
+  if (normalizedCorrect.length >= MIN_STEM_ANSWER_CHARS && normalizeText(exercise.question).includes(normalizedCorrect))
+    giveaways.push('answer-in-stem')
+
   return giveaways
+}
+
+const wordSet = (text: string): Set<string> =>
+  new Set(text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(word => word.length > 3))
+
+const similarity = (first: Set<string>, second: Set<string>): number => {
+  // Enunciado curto demais não dá base para dizer que duas questões são a mesma.
+  if (first.size < MIN_WORDS_TO_COMPARE || second.size < MIN_WORDS_TO_COMPARE) return 0
+  const shared = [...first].filter(word => second.has(word)).length
+  return shared / (first.size + second.size - shared)
+}
+
+// Questões do mesmo lote com enunciado quase igual testam a mesma coisa: fica a primeira.
+export const dropNearDuplicates = (exercises: GeneratedExercise[]): GeneratedExercise[] => {
+  const kept: { exercise: GeneratedExercise; words: Set<string> }[] = []
+  for (const exercise of exercises) {
+    const words = wordSet(exercise.question)
+    if (kept.every(other => similarity(words, other.words) < NEAR_DUPLICATE_SIMILARITY)) kept.push({ exercise, words })
+  }
+  return kept.map(({ exercise }) => exercise)
 }
