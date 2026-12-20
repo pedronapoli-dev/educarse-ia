@@ -139,7 +139,7 @@ export async function generateAndSavePlan(input: PlanInput) {
     studentLevel, urgency, concise,
   }) + sm2Context + youtubeContext
 
-  const response = await generate(systemPrompt, userPrompt, maxTokens)
+  const response = await generate(systemPrompt, userPrompt, maxTokens, { operation: 'plan:generate', userId: input.userId })
 
   // Checked before saving: a malformed plan is a 502 and the AI call is not refunded (it was billed).
   const parsedPlan = parseGeneratedPlan(response, { maxWeeks: totalWeeks, maxDaysPerWeek: input.daysPerWeek })

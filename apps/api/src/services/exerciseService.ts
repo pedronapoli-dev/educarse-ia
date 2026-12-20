@@ -1,4 +1,5 @@
 import { generate } from '../lib/anthropic'
+import type { UsageContext } from '../lib/anthropic'
 import { AiResponseError } from '../lib/ai-response-error'
 import { parseExerciseReview, parseGeneratedExercises } from '../lib/ai-output'
 import type { GeneratedExercise } from '../lib/ai-output'
@@ -53,15 +54,33 @@ const loadExerciseContext = async (userId: string, planId: string): Promise<{ co
   }
 }
 
+interface ExerciseRequestCounts {
+  requested: number; generated: number
+  dropped_by_checks: number; rejected_by_review: number; accepted: number
+}
+
+// Per-request funnel (asked → generated → dropped by code → rejected by the reviewer → saved):
+// the accept rate and the cost per accepted question come from here. Never blocks the response.
+const recordExerciseRequest = (params: { userId: string; planId: string }, counts: ExerciseRequestCounts): void => {
+  supabase.from('exercise_generation_log')
+    .insert({ user_id: params.userId, plan_id: params.planId, ...counts })
+    .then(
+      ({ error }) => { if (error) console.warn('[AI] exercise request log DB error:', error.message) },
+      (err: unknown) => { console.warn('[AI] exercise request log insert failed:', err) },
+    )
+}
+
 // Segunda passada: um revisor barra questões fáceis, abstratas ou com distratores óbvios.
 const keepApproved = async (
   exercises: GeneratedExercise[],
   prompt: { topic: string; subjectName: string; course?: string; context: ExerciseContext },
+  usage: UsageContext,
 ): Promise<GeneratedExercise[]> => {
   const response = await generate(
     REVIEW_EXERCISES_SYSTEM,
     reviewExercisesPrompt({ ...prompt, questions: exercises.map(({ question, options, answer }) => ({ question, options, answer })) }),
     REVIEW_MAX_TOKENS,
+    usage,
   )
   const verdicts = parseExerciseReview(response, exercises.length)
   for (const { index, approve, reason } of verdicts)
@@ -77,22 +96,32 @@ export const generateAndSaveExercises = async (params: {
   const { context, course: subjectCourse } = await loadExerciseContext(params.userId, params.planId)
   const course = params.course ?? subjectCourse
 
+  const identity = { userId: params.userId, planId: params.planId }
+  const requested = params.count ?? DEFAULT_EXERCISE_COUNT
+
   const response = await generate(
     GENERATE_EXERCISES_SYSTEM,
     generateExercisesPrompt({ topic: params.topic, subjectName: params.subjectName, course, count: params.count, bloomLevel: params.bloomLevel, planPhase: params.planPhase, context }),
     GENERATION_MAX_TOKENS,
+    { operation: 'exercises:generate', ...identity },
   )
   // Checked before saving: a malformed list is a 502 and the AI call is not refunded (it was billed).
-  const generated = parseGeneratedExercises(response, { maxCount: params.count ?? DEFAULT_EXERCISE_COUNT })
+  const generated = parseGeneratedExercises(response, { maxCount: requested })
 
   const withoutGiveaways = generated.filter(exercise => findGiveaways(exercise).length === 0)
+  const droppedByChecks = generated.length - withoutGiveaways.length
   if (withoutGiveaways.length === 0) {
+    recordExerciseRequest(identity, { requested, generated: generated.length, dropped_by_checks: droppedByChecks, rejected_by_review: 0, accepted: 0 })
     console.warn('[AI] every generated exercise was rejected by the giveaway checks')
     throw new AiResponseError('invalid', null)
   }
 
   const balanced = balanceCorrectPositions(withoutGiveaways, Math.random)
-  const exercises = await keepApproved(balanced, { topic: params.topic, subjectName: params.subjectName, course, context })
+  const exercises = await keepApproved(balanced, { topic: params.topic, subjectName: params.subjectName, course, context }, { operation: 'exercises:review', ...identity })
+  recordExerciseRequest(identity, {
+    requested, generated: generated.length, dropped_by_checks: droppedByChecks,
+    rejected_by_review: balanced.length - exercises.length, accepted: exercises.length,
+  })
   if (exercises.length === 0) {
     console.warn('[AI] every generated exercise was rejected by the reviewer')
     throw new AiResponseError('invalid', null)

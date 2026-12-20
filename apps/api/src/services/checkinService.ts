@@ -7,6 +7,7 @@ import type { PlanCheckin } from '@educarseia/types'
 // scope absent  → Phase 1: uses manually provided data via generate()
 // scope present → Phase 2: Claude fetches real session data from Supabase via MCP
 export const runCheckin = async (input: CheckinInput, scope?: PlanToolScope): Promise<PlanCheckin> => {
+  const usage = { operation: 'checkin', userId: scope?.userId, planId: scope?.planId }
   const response = scope
     ? await generateWithTools(
         CHECKIN_SYSTEM,
@@ -15,8 +16,9 @@ export const runCheckin = async (input: CheckinInput, scope?: PlanToolScope): Pr
         createPlanToolDispatcher(scope),
         1024,
         3,
+        usage,
       )
-    : await generate(CHECKIN_SYSTEM, checkinPrompt(input), 1024)
+    : await generate(CHECKIN_SYSTEM, checkinPrompt(input), 1024, usage)
 
   return parseJsonResponse<PlanCheckin>(response, 'check-in')
 }

@@ -8,6 +8,14 @@ export const MODEL = 'claude-sonnet-4-6'
 
 export { AiResponseError, type AiResponseFailure } from './ai-response-error'
 
+// Who and what a call is for, written to token_usage_log. The operation is a fixed label
+// ("exercises:review"), never user text: the repo and the log are read by people other than the student.
+export interface UsageContext {
+  operation: string
+  userId?:   string
+  planId?:   string
+}
+
 const assertUsableStopReason = (label: string, stopReason: Anthropic.StopReason | null): void => {
   if (stopReason === 'max_tokens') {
     console.warn(`[AI] ${label} — truncated at max_tokens`)
@@ -38,7 +46,8 @@ export const generateFromPdf = async (
   systemPrompt: string,
   userPrompt: string,
   pdfBase64: string,
-  maxTokens = 8192
+  maxTokens = 8192,
+  usage?: UsageContext,
 ): Promise<string> => {
   const documentBlock: Anthropic.DocumentBlockParam = {
     type: 'document',
@@ -51,7 +60,7 @@ export const generateFromPdf = async (
     system: systemPrompt,
     messages: [{ role: 'user', content: [documentBlock, { type: 'text', text: userPrompt }] }],
   })
-  logUsage('generateFromPdf', message.usage)
+  logUsage('generateFromPdf', message.usage, usage)
   return extractText('generateFromPdf', message)
 }
 
@@ -66,7 +75,8 @@ export const parseJsonResponse = <T>(response: string, label: string): T => {
 export const generate = async (
   systemPrompt: string,
   userPrompt: string,
-  maxTokens = 4096
+  maxTokens = 4096,
+  usage?: UsageContext,
 ): Promise<string> => {
   const message = await createMessage({
     model: MODEL,
@@ -74,7 +84,7 @@ export const generate = async (
     system: systemPrompt,
     messages: [{ role: 'user', content: userPrompt }],
   })
-  logUsage('generate', message.usage)
+  logUsage('generate', message.usage, usage)
   return extractText('generate', message)
 }
 
@@ -106,7 +116,8 @@ export const generateWithTools = async (
   tools: Anthropic.Tool[],
   toolExecutor: (name: string, input: unknown) => Promise<unknown>,
   maxTokens: number,
-  maxIterations = 4
+  maxIterations = 4,
+  usage?: UsageContext,
 ): Promise<string> => {
   const messages: Anthropic.MessageParam[] = [
     { role: 'user', content: userPrompt },
@@ -121,7 +132,7 @@ export const generateWithTools = async (
       tools,
       messages,
     })
-    logUsage(label, response.usage)
+    logUsage(label, response.usage, usage)
 
     if (response.stop_reason !== 'tool_use') return extractText(label, response)
 
@@ -135,7 +146,7 @@ export const generateWithTools = async (
   throw new Error('generateWithTools: limite de iterações atingido sem resposta final')
 }
 
-const logUsage = (label: string, usage: Anthropic.Usage): void => {
+const logUsage = (label: string, usage: Anthropic.Usage, context?: UsageContext): void => {
   recordBilledResponse()
 
   const cost = (usage.input_tokens * 3 + usage.output_tokens * 15) / 1_000_000
@@ -144,7 +155,9 @@ const logUsage = (label: string, usage: Anthropic.Usage): void => {
   // Fire-and-forget: persiste no banco para o dashboard de auditoria.
   // Falhas são silenciosas — nunca bloqueiam a resposta ao usuário.
   supabase.from('token_usage_log').insert({
-    operation:     label,
+    operation:     context?.operation ?? label,
+    user_id:       context?.userId ?? null,
+    plan_id:       context?.planId ?? null,
     model:         MODEL,
     input_tokens:  usage.input_tokens,
     output_tokens: usage.output_tokens,
