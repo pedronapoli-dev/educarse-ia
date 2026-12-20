@@ -64,14 +64,34 @@ const questionFields = {
 }
 const savedExercise = { ...questionFields, answer: rawExercise.answer, explanation: rawExercise.explanation, user_answer: null, answered_at: null }
 
-beforeEach(() => { vi.clearAllMocks() })
+const planContext = {
+  application_context: 'Passar na prova final',
+  subjects: {
+    name: 'Cálculo I', course: 'Engenharia', description: null,
+    raw_text: 'Limites, derivadas e integrais. Aplicações em otimização.',
+    topics: ['Limites', 'Derivadas'], bibliography: ['STEWART, J. Cálculo. Cengage.'], prerequisites: ['Pré-cálculo'],
+  },
+}
+
+const approveAll = (count: number) => JSON.stringify(Array.from({ length: count }, (_, index) => ({ index, approve: true })))
+
+// Primeira chamada de generate() cria as questões; a segunda é o revisor.
+const arrangeGeneration = (exercises: unknown[], review: string = approveAll(exercises.length)) => {
+  mockGenerate.mockResolvedValueOnce(JSON.stringify(exercises)).mockResolvedValueOnce(review)
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  mockGenerate.mockReset()   // respostas enfileiradas e não usadas não vazam para o teste seguinte
+  mockChain.maybeSingle = vi.fn().mockResolvedValue({ data: planContext, error: null })
+})
 
 // ── generateAndSaveExercises ──────────────────────────────────────────────────
 
 describe('generateAndSaveExercises', () => {
   it('insere exercícios no banco e retorna os dados salvos quando a IA responde corretamente', async () => {
     // given
-    mockGenerate.mockResolvedValueOnce(JSON.stringify([rawExercise]))
+    arrangeGeneration([rawExercise])
     mockChain.then = vi.fn(
       (ok?: (v: { data: unknown; error: unknown }) => unknown) =>
         Promise.resolve({ data: [savedExercise], error: null }).then(ok)
@@ -91,7 +111,7 @@ describe('generateAndSaveExercises', () => {
     // when / then
     await expect(generateAndSaveExercises(baseParams))
       .rejects.toMatchObject({ name: 'AiResponseError', statusCode: 502, failure: 'invalid' })
-    expect(mockFrom).not.toHaveBeenCalled()
+    expect(mockFrom).not.toHaveBeenCalledWith('exercises')
   })
 
   it.each([
@@ -104,7 +124,7 @@ describe('generateAndSaveExercises', () => {
     // when / then
     await expect(generateAndSaveExercises(baseParams))
       .rejects.toMatchObject({ name: 'AiResponseError', statusCode: 502, failure: 'invalid' })
-    expect(mockFrom).not.toHaveBeenCalled()
+    expect(mockFrom).not.toHaveBeenCalledWith('exercises')
   })
 
   it('recusa mais questões que as pedidas', async () => {
@@ -113,13 +133,13 @@ describe('generateAndSaveExercises', () => {
     // when / then
     await expect(generateAndSaveExercises({ ...baseParams, count: 1 }))
       .rejects.toMatchObject({ name: 'AiResponseError', failure: 'invalid' })
-    expect(mockFrom).not.toHaveBeenCalled()
+    expect(mockFrom).not.toHaveBeenCalledWith('exercises')
   })
 
   it('normaliza tipo inválido para `conceitual`', async () => {
     // given
     const exerciseComTipoInvalido = { ...rawExercise, type: 'tipo_inexistente' }
-    mockGenerate.mockResolvedValueOnce(JSON.stringify([exerciseComTipoInvalido]))
+    arrangeGeneration([exerciseComTipoInvalido])
     let capturedRows: unknown[] = []
     mockChain.insert = vi.fn((rows: unknown[]) => {
       capturedRows = rows
@@ -137,13 +157,158 @@ describe('generateAndSaveExercises', () => {
 
   it('lança erro quando o insert no banco falha', async () => {
     // given
-    mockGenerate.mockResolvedValueOnce(JSON.stringify([rawExercise]))
+    arrangeGeneration([rawExercise])
     mockChain.then = vi.fn(
       (ok?: (v: { data: unknown; error: unknown }) => unknown) =>
         Promise.resolve({ data: null, error: { message: 'insert error' } }).then(ok)
     )
     // when / then
     await expect(generateAndSaveExercises(baseParams)).rejects.toMatchObject({ message: 'insert error' })
+  })
+})
+
+
+// ── Contexto da disciplina, embaralhamento e revisão ─────────────────────────
+
+const capturingInsert = () => {
+  const captured: { rows: Array<Record<string, unknown>> } = { rows: [] }
+  mockChain.insert = vi.fn((rows: Array<Record<string, unknown>>) => { captured.rows = rows; return mockChain })
+  mockChain.then = vi.fn((ok?: (v: { data: unknown; error: unknown }) => unknown) =>
+    Promise.resolve({ data: captured.rows.map((row, index) => ({ ...savedExercise, ...row, id: `ex-${index}` })), error: null }).then(ok))
+  return captured
+}
+
+const mc = (label: string, wrong = 3) => ({
+  question: `Pergunta ${label}`,
+  options: [{ key: 'a', text: `certa ${label}` }, ...Array.from({ length: wrong }, (_, index) => ({ key: (['b', 'c', 'd'] as const)[index], text: `errada ${index} ${label}` }))],
+  answer: 'a', explanation: 'Explicação', type: 'conceitual', scaffolded_hint: 'Dica',
+})
+
+describe('generateAndSaveExercises — contexto da disciplina', () => {
+  it('lê o contexto do plano do próprio usuário', async () => {
+    arrangeGeneration([rawExercise]); capturingInsert()
+    await generateAndSaveExercises(baseParams)
+    expect(mockFrom).toHaveBeenCalledWith('plans')
+    expect(mockChain.eq).toHaveBeenCalledWith('id', 'plan-1')
+    expect(mockChain.eq).toHaveBeenCalledWith('user_id', 'u1')
+  })
+
+  it('manda ementa, bibliografia, pré-requisitos e objetivo do aluno na geração', async () => {
+    arrangeGeneration([rawExercise]); capturingInsert()
+    await generateAndSaveExercises(baseParams)
+    const [, generationPrompt] = mockGenerate.mock.calls[0]
+    for (const expected of ['Limites, derivadas e integrais', 'STEWART, J. Cálculo', 'Pré-cálculo', 'Passar na prova final'])
+      expect(generationPrompt).toContain(expected)
+  })
+
+  it('plano sem ementa nem bibliografia ainda gera (contexto opcional)', async () => {
+    mockChain.maybeSingle = vi.fn().mockResolvedValue({ data: { application_context: null, subjects: { name: 'X', course: null, description: null, raw_text: null, topics: [], bibliography: [], prerequisites: [] } }, error: null })
+    arrangeGeneration([rawExercise]); capturingInsert()
+    await expect(generateAndSaveExercises(baseParams)).resolves.toHaveLength(1)
+  })
+
+  it('plano sem disciplina vinculada ainda gera', async () => {
+    mockChain.maybeSingle = vi.fn().mockResolvedValue({ data: { application_context: null, subjects: null }, error: null })
+    arrangeGeneration([rawExercise]); capturingInsert()
+    await expect(generateAndSaveExercises(baseParams)).resolves.toHaveLength(1)
+  })
+
+  it('lança 404 quando o plano não existe para o usuário, sem chamar a IA', async () => {
+    mockChain.maybeSingle = vi.fn().mockResolvedValue({ data: null, error: null })
+    await expect(generateAndSaveExercises(baseParams)).rejects.toMatchObject({ statusCode: 404 })
+    expect(mockGenerate).not.toHaveBeenCalled()
+  })
+
+  it('propaga o erro do banco ao ler o contexto, sem chamar a IA', async () => {
+    mockChain.maybeSingle = vi.fn().mockResolvedValue({ data: null, error: { message: 'db down' } })
+    await expect(generateAndSaveExercises(baseParams)).rejects.toMatchObject({ message: 'db down' })
+    expect(mockGenerate).not.toHaveBeenCalled()
+  })
+})
+
+describe('generateAndSaveExercises — posição da resposta', () => {
+  it('a correta não fica previsivelmente na primeira posição e o gabarito acompanha a troca', async () => {
+    const batch = [mc('1'), mc('2'), mc('3'), mc('4')]
+    arrangeGeneration(batch)
+    const captured = capturingInsert()
+    await generateAndSaveExercises({ ...baseParams, count: 4 })
+
+    const positions = captured.rows.map(row => (row.options as Array<{ key: string }>).findIndex(option => option.key === row.answer))
+    expect(new Set(positions).size).toBe(4)
+    captured.rows.forEach((row, index) => {
+      const options = row.options as Array<{ key: string; text: string }>
+      expect(options.find(option => option.key === row.answer)?.text).toBe(`certa ${index + 1}`)
+    })
+  })
+})
+
+describe('generateAndSaveExercises — revisão da qualidade', () => {
+  it('descarta a questão fraca reprovada pelo revisor e grava só as aprovadas', async () => {
+    arrangeGeneration([mc('boa'), mc('fraca')], JSON.stringify([{ index: 0, approve: true }, { index: 1, approve: false, reason: 'trivial' }]))
+    const captured = capturingInsert()
+    const result = await generateAndSaveExercises({ ...baseParams, count: 2 })
+    expect(captured.rows).toHaveLength(1)
+    expect(captured.rows[0].question).toBe('Pergunta boa')
+    expect(result).toHaveLength(1)
+  })
+
+  it('o revisor recebe as questões, o gabarito e o contexto da disciplina', async () => {
+    arrangeGeneration([mc('boa')]); capturingInsert()
+    await generateAndSaveExercises(baseParams)
+    expect(mockGenerate).toHaveBeenCalledTimes(2)
+    const [, reviewPrompt] = mockGenerate.mock.calls[1]
+    expect(reviewPrompt).toContain('Pergunta boa')
+    expect(reviewPrompt).toContain('Limites, derivadas e integrais')
+    expect(reviewPrompt).toMatch(/gabarito: [a-d]/i)
+  })
+
+  it('se o revisor reprova todas, falha com 502 sem gravar nada', async () => {
+    arrangeGeneration([mc('1'), mc('2')], JSON.stringify([{ index: 0, approve: false }, { index: 1, approve: false }]))
+    await expect(generateAndSaveExercises({ ...baseParams, count: 2 }))
+      .rejects.toMatchObject({ name: 'AiResponseError', statusCode: 502 })
+    expect(mockFrom).not.toHaveBeenCalledWith('exercises')
+  })
+
+  it('resposta do revisor fora do formato falha com 502 sem gravar nada', async () => {
+    arrangeGeneration([mc('1')], 'isto não é json')
+    await expect(generateAndSaveExercises(baseParams)).rejects.toMatchObject({ name: 'AiResponseError', statusCode: 502 })
+    expect(mockFrom).not.toHaveBeenCalledWith('exercises')
+  })
+
+  it('erro de rede no revisor é propagado (a chamada é estornada pela rota)', async () => {
+    mockGenerate.mockResolvedValueOnce(JSON.stringify([mc('1')])).mockRejectedValueOnce(new Error('rede'))
+    await expect(generateAndSaveExercises(baseParams)).rejects.toThrow('rede')
+    expect(mockFrom).not.toHaveBeenCalledWith('exercises')
+  })
+
+  it('descarta antes do revisor a questão com pista óbvia e não paga revisão por ela', async () => {
+    const giveaway = { ...mc('pista'), options: [
+      { key: 'a', text: 'Padrão que separa a construção de um objeto complexo de sua representação, permitindo criar diferentes representações pelo mesmo processo' },
+      { key: 'b', text: 'Singleton' }, { key: 'c', text: 'Observer' }, { key: 'd', text: 'Facade' },
+    ] }
+    arrangeGeneration([giveaway, mc('boa')], JSON.stringify([{ index: 0, approve: true }]))
+    const captured = capturingInsert()
+    await generateAndSaveExercises({ ...baseParams, count: 2 })
+    expect(captured.rows.map(row => row.question)).toEqual(['Pergunta boa'])
+    const [, reviewPrompt] = mockGenerate.mock.calls[1]
+    expect(reviewPrompt).not.toContain('Pergunta pista')
+  })
+
+  it('se só restam questões com pista óbvia, falha com 502 sem chamar o revisor', async () => {
+    const giveaway = { ...mc('pista'), options: [
+      { key: 'a', text: 'Resposta correta muito longa e detalhada que destoa de todas as outras alternativas do enunciado' },
+      { key: 'b', text: 'Não' }, { key: 'c', text: 'Talvez' }, { key: 'd', text: 'Sim' },
+    ] }
+    mockGenerate.mockResolvedValueOnce(JSON.stringify([giveaway]))
+    await expect(generateAndSaveExercises(baseParams)).rejects.toMatchObject({ name: 'AiResponseError', statusCode: 502 })
+    expect(mockGenerate).toHaveBeenCalledTimes(1)
+  })
+
+  it('questão metacognitiva (sem alternativas) passa pelo revisor e é gravada', async () => {
+    const open = { question: 'O que ainda não ficou claro?', options: null, answer: null, type: 'metacognitiva', explanation: '', scaffolded_hint: null }
+    arrangeGeneration([open]); const captured = capturingInsert()
+    await generateAndSaveExercises(baseParams)
+    expect(captured.rows[0].type).toBe('metacognitiva')
   })
 })
 

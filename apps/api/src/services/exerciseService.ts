@@ -1,23 +1,102 @@
 import { generate } from '../lib/anthropic'
-import { parseGeneratedExercises } from '../lib/ai-output'
+import { AiResponseError } from '../lib/ai-response-error'
+import { parseExerciseReview, parseGeneratedExercises } from '../lib/ai-output'
+import type { GeneratedExercise } from '../lib/ai-output'
+import { balanceCorrectPositions, findGiveaways } from '../lib/exercise-quality'
 import { supabase } from '../lib/supabase'
-import { DEFAULT_EXERCISE_COUNT, GENERATE_EXERCISES_SYSTEM, generateExercisesPrompt } from '../lib/prompts'
+import {
+  DEFAULT_EXERCISE_COUNT, GENERATE_EXERCISES_SYSTEM, REVIEW_EXERCISES_SYSTEM,
+  generateExercisesPrompt, reviewExercisesPrompt,
+} from '../lib/prompts'
+import type { ExerciseContext } from '../lib/prompts'
 import { PublicError } from '../lib/public-error'
 import { toStudentExercise } from '../lib/student-exercise'
 import type { Exercise, ExerciseAnswerResult } from '@educarseia/types'
+
+const GENERATION_MAX_TOKENS = 3_072
+const REVIEW_MAX_TOKENS     = 1_024
+
+interface PlanContextRow {
+  application_context: string | null
+  subjects: {
+    name:          string
+    course:        string | null
+    description:   string | null
+    raw_text:      string | null
+    topics:        string[] | null
+    bibliography:  string[] | null
+    prerequisites: string[] | null
+  } | null
+}
+
+// Ementa, bibliografia, pré-requisitos e objetivo vêm do banco (não do cliente) e são sempre
+// filtrados pelo dono do plano.
+const loadExerciseContext = async (userId: string, planId: string): Promise<{ context: ExerciseContext; course?: string }> => {
+  const { data, error } = await supabase
+    .from('plans')
+    .select('application_context, subjects(name, course, description, raw_text, topics, bibliography, prerequisites)')
+    .eq('id', planId).eq('user_id', userId)
+    .maybeSingle<PlanContextRow>()
+  if (error) throw error
+  if (!data) throw new PublicError(404, 'Plano não encontrado.')
+
+  const subject = data.subjects
+  return {
+    course: subject?.course ?? undefined,
+    context: {
+      ementa:        subject?.raw_text ?? subject?.description,
+      topics:        subject?.topics ?? [],
+      bibliography:  subject?.bibliography ?? [],
+      prerequisites: subject?.prerequisites ?? [],
+      studentGoal:   data.application_context,
+    },
+  }
+}
+
+// Segunda passada: um revisor barra questões fáceis, abstratas ou com distratores óbvios.
+const keepApproved = async (
+  exercises: GeneratedExercise[],
+  prompt: { topic: string; subjectName: string; course?: string; context: ExerciseContext },
+): Promise<GeneratedExercise[]> => {
+  const response = await generate(
+    REVIEW_EXERCISES_SYSTEM,
+    reviewExercisesPrompt({ ...prompt, questions: exercises.map(({ question, options, answer }) => ({ question, options, answer })) }),
+    REVIEW_MAX_TOKENS,
+  )
+  const verdicts = parseExerciseReview(response, exercises.length)
+  for (const { index, approve, reason } of verdicts)
+    if (!approve) console.warn(`[AI] exercise rejected by review — #${index}: ${reason ?? 'no reason given'}`)
+  return exercises.filter((_, index) => verdicts[index].approve)
+}
 
 export const generateAndSaveExercises = async (params: {
   userId: string; planId: string; topic: string
   subjectName: string; course?: string; count?: number; bloomLevel?: string
   planPhase?: 'inicial' | 'intermediaria' | 'final'
 }) => {
+  const { context, course: subjectCourse } = await loadExerciseContext(params.userId, params.planId)
+  const course = params.course ?? subjectCourse
+
   const response = await generate(
     GENERATE_EXERCISES_SYSTEM,
-    generateExercisesPrompt({ topic: params.topic, subjectName: params.subjectName, course: params.course, count: params.count, bloomLevel: params.bloomLevel, planPhase: params.planPhase }),
-    2048
+    generateExercisesPrompt({ topic: params.topic, subjectName: params.subjectName, course, count: params.count, bloomLevel: params.bloomLevel, planPhase: params.planPhase, context }),
+    GENERATION_MAX_TOKENS,
   )
   // Checked before saving: a malformed list is a 502 and the AI call is not refunded (it was billed).
-  const exercises = parseGeneratedExercises(response, { maxCount: params.count ?? DEFAULT_EXERCISE_COUNT })
+  const generated = parseGeneratedExercises(response, { maxCount: params.count ?? DEFAULT_EXERCISE_COUNT })
+
+  const withoutGiveaways = generated.filter(exercise => findGiveaways(exercise).length === 0)
+  if (withoutGiveaways.length === 0) {
+    console.warn('[AI] every generated exercise was rejected by the giveaway checks')
+    throw new AiResponseError('invalid', null)
+  }
+
+  const balanced = balanceCorrectPositions(withoutGiveaways, Math.random)
+  const exercises = await keepApproved(balanced, { topic: params.topic, subjectName: params.subjectName, course, context })
+  if (exercises.length === 0) {
+    console.warn('[AI] every generated exercise was rejected by the reviewer')
+    throw new AiResponseError('invalid', null)
+  }
 
   const rows = exercises.map((exercise) => ({
     user_id: params.userId,
