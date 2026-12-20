@@ -18,7 +18,6 @@ export const plansRoutes: FastifyPluginAsync = async (fastify) => {
       days_per_week: number
       exam_date?:    string
       course?:       string
-      enable_sm2?:     boolean
       enable_youtube?: boolean
       student_profile?: {
         prior_knowledge_level:  number
@@ -37,7 +36,6 @@ export const plansRoutes: FastifyPluginAsync = async (fastify) => {
         days_per_week:   { type: 'integer', minimum: 1, maximum: 7 },
         exam_date:       { type: 'string', format: 'date' },
         course:          LABEL_SCHEMA,
-        enable_sm2:      { type: 'boolean' },
         enable_youtube:  { type: 'boolean' },
         student_profile: { type: 'object', properties: {
           prior_knowledge_level:  { type: 'number', minimum: 0, maximum: 10 },
@@ -66,7 +64,6 @@ export const plansRoutes: FastifyPluginAsync = async (fastify) => {
         userId, subjectId: request.body.subject_id, maxPlans: PLAN_LIMITS[userPlan].maxPlans,
         hoursPerDay: request.body.hours_per_day, daysPerWeek: request.body.days_per_week,
         examDate: request.body.exam_date, course: request.body.course,
-        enableSm2:     request.body.enable_sm2,
         enableYoutube: request.body.enable_youtube,
         priorKnowledgeLevel: sp?.prior_knowledge_level,
         learningFormats:     sp?.learning_formats,

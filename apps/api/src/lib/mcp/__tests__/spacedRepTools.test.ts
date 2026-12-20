@@ -9,7 +9,7 @@
  * buckets of getNextReviewsDue (overdue / due_today / upcoming_7days / excluded).
  */
 
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
 import { calculateReviewSchedule, getNextReviewsDue } from '../spacedRepTools'
 
 // ── calculateReviewSchedule ───────────────────────────────────────────────────
@@ -211,5 +211,68 @@ describe('getNextReviewsDue', () => {
     // then
     expect(result.overdue_topics).not.toContain('Limites')
     expect(result.overdue_topics).toContain('Derivadas')
+  })
+})
+
+// ── Datas não dependem do fuso do servidor ───────────────────────────────────
+
+describe('datas do SM-2 em qualquer fuso', () => {
+  const originalTz = process.env.TZ
+  afterEach(() => {
+    if (originalTz === undefined) delete process.env.TZ
+    else process.env.TZ = originalTz
+  })
+
+  const daysBetween = (from: string, to: string) =>
+    Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000)
+
+  it.each(['UTC', 'America/Sao_Paulo', 'America/New_York', 'Europe/Lisbon', 'Pacific/Auckland'])(
+    'gera as mesmas datas em %s, inclusive atravessando a troca do horário de verão',
+    (timeZone) => {
+      process.env.TZ = timeZone
+      // 7 de março de 2026: horário de verão começa nos EUA no dia 8
+      const [entry] = calculateReviewSchedule({
+        topics: [{ topic: 'Limites', study_date: '2026-03-07', difficulty_hint: 'medio' }],
+      })
+      expect(entry.review_dates.map(date => daysBetween('2026-03-07', date))).toEqual([1, 3, 12])
+    },
+  )
+
+  it.each(['America/Sao_Paulo', 'Pacific/Auckland'])(
+    'classifica a revisão de hoje como due_today em %s',
+    (timeZone) => {
+      process.env.TZ = timeZone
+      const result = getNextReviewsDue({
+        review_schedule: [{ topic: 'Limites', review_dates: ['2026-12-20'] }],
+        as_of_date: '2026-12-20',
+      })
+      expect(result.due_today).toEqual(['Limites'])
+    },
+  )
+
+  it('data de estudo inválida falha alto em vez de gerar datas "Invalid Date"', () => {
+    expect(() => calculateReviewSchedule({
+      topics: [{ topic: 'X', study_date: 'não-é-data', difficulty_hint: 'medio' }],
+    })).toThrow(/data/i)
+  })
+})
+
+describe('validação de datas', () => {
+  it('rejeita um dia que não existe em vez de rolar para o mês seguinte', () => {
+    expect(() => calculateReviewSchedule({
+      topics: [{ topic: 'X', study_date: '2026-02-31', difficulty_hint: 'medio' }],
+    })).toThrow(/data/i)
+  })
+
+  it('aceita um instante ISO como data de referência', () => {
+    const result = getNextReviewsDue({
+      review_schedule: [{ topic: 'Limites', review_dates: ['2026-12-20'] }],
+      as_of_date: '2026-12-20T23:59:00Z',
+    })
+    expect(result.due_today).toEqual(['Limites'])
+  })
+
+  it('rejeita data de referência inválida', () => {
+    expect(() => getNextReviewsDue({ review_schedule: [], as_of_date: 'ontem' })).toThrow(/data/i)
   })
 })
