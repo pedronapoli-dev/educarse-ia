@@ -26,12 +26,31 @@ function accuracyToQuality(accuracy: number): number {
   return 1
 }
 
+const DAY_MS = 86_400_000
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}/
+
+// Datas são dias de calendário (YYYY-MM-DD): a conta é feita em UTC para que o fuso do
+// servidor e a troca de horário de verão nunca desloquem uma revisão em um dia.
+function parseIsoDate(value: string): Date {
+  // Aceita também um instante ISO (2026-12-20T10:00:00Z): só o dia importa.
+  const day  = ISO_DATE.test(value) ? value.slice(0, 10) : ''
+  const date = new Date(`${day}T00:00:00Z`)
+  // O round-trip rejeita dias que não existem (2026-02-31 viraria 3 de março).
+  if (day === '' || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== day)
+    throw new Error(`Data inválida (esperado YYYY-MM-DD): ${value}`)
+  return date
+}
+
+const addDays = (date: Date, days: number): string =>
+  new Date(date.getTime() + days * DAY_MS).toISOString().split('T')[0]
+
 // SM-2: calculate next review dates for a topic
 function sm2ReviewDates(
   studyDate: string,
   quality: number,        // 0–5
   easeFactor = 2.5,       // initial ease factor
 ): string[] {
+  const start = parseIsoDate(studyDate)
   const dates: string[] = []
   let interval   = 1    // days until next review
   let ef         = easeFactor
@@ -50,9 +69,7 @@ function sm2ReviewDates(
       ef = Math.max(1.3, ef + 0.1 - (5 - quality) * (0.08 + (5 - quality) * 0.02))
     }
 
-    const reviewDate = new Date(studyDate)
-    reviewDate.setDate(reviewDate.getDate() + interval)
-    dates.push(reviewDate.toISOString().split('T')[0])
+    dates.push(addDays(start, interval))
 
     interval = Math.max(1, Math.round(interval * ef))
   }
@@ -169,10 +186,8 @@ export function getNextReviewsDue(input: {
   as_of_date:        string
   completed_topics?: string[]
 }): NextReviewsDueResult {
-  const today     = new Date(input.as_of_date)
-  today.setHours(0, 0, 0, 0)
-  const in7days   = new Date(today)
-  in7days.setDate(today.getDate() + 7)
+  const today     = parseIsoDate(input.as_of_date)
+  const in7days   = new Date(today.getTime() + 7 * DAY_MS)
 
   const completed = new Set(input.completed_topics ?? [])
 
@@ -183,8 +198,7 @@ export function getNextReviewsDue(input: {
   for (const entry of input.review_schedule) {
     if (completed.has(entry.topic)) continue
     for (const dateStr of entry.review_dates) {
-      const d = new Date(dateStr)
-      d.setHours(0, 0, 0, 0)
+      const d = parseIsoDate(dateStr)
       if (d < today)        { overdue.push(entry.topic); break }
       if (d.getTime() === today.getTime()) { dueToday.push(entry.topic); break }
       if (d <= in7days)     { upcoming.push(entry.topic); break }

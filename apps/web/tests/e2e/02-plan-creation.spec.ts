@@ -155,6 +155,9 @@ test.describe('Criação de plano — wizard completo', () => {
     await expect(completeBtn).toBeVisible({ timeout: 10_000 })
     await completeBtn.click()
 
+    // Concluir é definitivo: o primeiro clique só abre a confirmação
+    await page.getByRole('button', { name: /confirmar conclusão/i }).click()
+
     // Verificar que a requisição foi feita
     await expect.poll(() => sessionRequests.length, { timeout: 5_000 }).toBeGreaterThan(0)
   })

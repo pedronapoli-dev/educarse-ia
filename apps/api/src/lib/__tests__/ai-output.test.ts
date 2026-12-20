@@ -7,7 +7,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { parseGeneratedPlan, parseGeneratedExercises } from '../ai-output'
+import { parseGeneratedPlan, parseGeneratedExercises, parseExerciseReview } from '../ai-output'
 import { AiResponseError } from '../ai-response-error'
 
 beforeEach(() => {
@@ -199,5 +199,40 @@ describe('parseGeneratedExercises', () => {
     ['sem gabarito',                     { ...multipleChoice, answer: undefined }],
   ])('recusa questão %s', (_label, exercise) => {
     expectInvalid(() => parseGeneratedExercises(exercisesJson(exercise), exerciseLimits))
+  })
+})
+
+// ── parseExerciseReview ───────────────────────────────────────────────────────
+
+
+describe('parseExerciseReview', () => {
+  const verdicts = (...items: Array<{ index: number; approve: boolean; reason?: string }>) => JSON.stringify(items)
+
+  it('lê um veredito por questão', () => {
+    const result = parseExerciseReview(verdicts({ index: 0, approve: true }, { index: 1, approve: false, reason: 'abstrata' }), 2)
+    expect(result).toEqual([{ index: 0, approve: true, reason: null }, { index: 1, approve: false, reason: 'abstrata' }])
+  })
+
+  it('ordena por índice quando a IA devolve fora de ordem', () => {
+    const result = parseExerciseReview(verdicts({ index: 1, approve: false }, { index: 0, approve: true }), 2)
+    expect(result.map(verdict => verdict.index)).toEqual([0, 1])
+  })
+
+  it.each([
+    ['faltou uma questão',            verdicts({ index: 0, approve: true }), 2],
+    ['índice repetido',               verdicts({ index: 0, approve: true }, { index: 0, approve: false }), 2],
+    ['índice fora do intervalo',      verdicts({ index: 0, approve: true }, { index: 5, approve: true }), 2],
+    ['índice negativo',               verdicts({ index: -1, approve: true }), 1],
+    ['approve não booleano',          JSON.stringify([{ index: 0, approve: 'sim' }]), 1],
+    ['lista vazia',                   '[]', 1],
+    ['objeto em vez de lista',        '{"index":0,"approve":true}', 1],
+    ['JSON inválido',                 'não é json', 1],
+  ])('falha com AiResponseError quando %s', (_label, raw, count) => {
+    expect(() => parseExerciseReview(raw, count)).toThrowError(expect.objectContaining({ name: 'AiResponseError', statusCode: 502 }))
+  })
+
+  it('descarta motivo que não é texto em vez de falhar', () => {
+    const result = parseExerciseReview(JSON.stringify([{ index: 0, approve: false, reason: 42 }]), 1)
+    expect(result[0].reason).toBeNull()
   })
 })

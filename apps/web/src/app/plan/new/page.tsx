@@ -560,8 +560,7 @@ const NewPlanPage = () => {
                 <span className="badge-primary tabular-nums">{daysPerWeek}×</span>
               </div>
               <div className="grid grid-cols-7 gap-1.5">
-                {['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'].map((lbl, i) => {
-                  const val = i + 1
+                {[1, 2, 3, 4, 5, 6, 7].map(val => {
                   const sel = daysPerWeek === val
                   return (
                     <button
@@ -574,7 +573,6 @@ const NewPlanPage = () => {
                       }`}
                     >
                       <span className="text-sm">{val}</span>
-                      <span className={`mt-0.5 text-[9px] font-medium ${sel ? 'text-on-primary/70' : 'text-text-subtle'}`}>{lbl}</span>
                     </button>
                   )
                 })}

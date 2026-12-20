@@ -187,3 +187,27 @@ const readExercise = (value: unknown, path: string): GeneratedExercise => {
 export const parseGeneratedExercises = (raw: string, limits: ExerciseOutputLimits): GeneratedExercise[] =>
   readList(parseJson(raw, 'exercises'), 'exercises', limits.maxCount)
     .map((exercise, exerciseIndex) => readExercise(exercise, `exercises[${exerciseIndex}]`))
+
+// ── Exercise review ───────────────────────────────────────────────────────────
+
+export interface ExerciseReviewVerdict {
+  index:   number
+  approve: boolean
+  reason:  string | null
+}
+
+// One verdict per generated question, exactly: a missing or repeated one would let an
+// unreviewed question through or drop a good one by accident.
+export const parseExerciseReview = (raw: string, questionCount: number): ExerciseReviewVerdict[] => {
+  const verdicts = readList(parseJson(raw, 'review'), 'review', questionCount).map((item, position): ExerciseReviewVerdict => {
+    const verdict = readObject(item, `review[${position}]`)
+    const { index } = verdict
+    if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= questionCount)
+      throw invalidOutput(`review[${position}].index`, `must be an integer from 0 to ${questionCount - 1}`)
+    if (typeof verdict.approve !== 'boolean') throw invalidOutput(`review[${position}].approve`, 'must be true or false')
+    return { index, approve: verdict.approve, reason: optionalText(verdict.reason) ?? null }
+  })
+  if (new Set(verdicts.map(verdict => verdict.index)).size !== questionCount)
+    throw invalidOutput('review', `needs exactly one verdict for each of the ${questionCount} questions`)
+  return verdicts.sort((first, second) => first.index - second.index)
+}

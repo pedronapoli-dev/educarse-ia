@@ -5,7 +5,9 @@ import { generatePlanPrompt } from '../lib/prompts'
 import { routeSkill, inferStudentLevel, inferUrgency } from '../lib/skillRouter'
 import { calculateReviewSchedule } from '../lib/mcp/spacedRepTools'
 import { searchYoutubeEducation }  from '../lib/mcp/resourceTools'
+import type { YouTubeResult } from '../lib/mcp/resourceTools'
 import { parseGeneratedPlan } from '../lib/ai-output'
+import type { ScheduleWeek } from '@educarseia/types'
 
 export interface PlanInput {
   userId:               string
@@ -20,10 +22,17 @@ export interface PlanInput {
   learningFormats?:     string[]
   previousBlocks?:      string[]
   applicationContext?:  string
-  // MCP enrichments (opt-in flags)
-  enableSm2?:     boolean   // SM-2 adaptive review intervals instead of fixed +1/+3/+7/+21
-  enableYoutube?: boolean   // Pre-fetch 1 YouTube URL for the main topic tip field
+  // Override explícito; sem ele, o vídeo é buscado quando "videos" está nos formatos de estudo.
+  enableYoutube?: boolean
 }
+
+const SM2_TOPIC_LIMIT = 10
+const MAX_VIDEO_TITLE_CHARS = 120
+const VIDEO_FORMAT = 'videos'
+
+// Texto vindo de fora (título de vídeo) entra no prompt e na dica: uma linha só, tamanho limitado.
+const toSingleLine = (text: string, maxChars: number): string =>
+  text.replace(/\s+/g, ' ').trim().slice(0, maxChars)
 
 const MAX_PLAN_WEEKS = 12
 
@@ -44,31 +53,54 @@ function calcMaxTokens(totalWeeks: number, daysPerWeek: number): number {
   return Math.min(Math.max(Math.ceil(estimate * 1.4), 8_192), 60_000)
 }
 
-// Build SM-2 context string for prompt injection.
-// Called pre-generation — zero extra LLM tokens.
+// SM-2 está sempre ligado: os intervalos são calculados antes da geração e injetados no
+// prompt (zero chamadas extras à IA). Tópicos além do limite seguem os intervalos padrão.
 function buildSm2Context(topics: string[]): string {
-  if (topics.length === 0) return ''
+  const considered = topics.slice(0, SM2_TOPIC_LIMIT)
+  if (considered.length === 0) return ''
   const today = new Date().toISOString().split('T')[0]
   const schedule = calculateReviewSchedule({
-    topics: topics.slice(0, 10).map(t => ({ topic: t, study_date: today, difficulty_hint: 'medio' })),
+    topics: considered.map(t => ({ topic: t, study_date: today, difficulty_hint: 'medio' })),
   })
+  if (schedule.length === 0) return ''
   const lines = schedule.map(r => {
     const intervals = r.review_dates.map(d =>
       `+${Math.round((new Date(d).getTime() - new Date(today).getTime()) / 86_400_000)}d`
     ).join(', ')
     return `- ${r.topic}: ${intervals} (fator de facilidade: ${r.ease_factor})`
   }).join('\n')
-  return `\nREVISÃO ESPAÇADA SM-2 (substitui intervalos fixos — use estes):\n${lines}`
+  const fallback = topics.length > SM2_TOPIC_LIMIT
+    ? '\nDemais tópicos (sem cálculo SM-2): use os intervalos padrão +1d, +3d, +7d, +21d.'
+    : ''
+  return `\nREVISÃO ESPAÇADA SM-2 (substitui intervalos fixos — use estes):\n${lines}${fallback}`
 }
 
-// Pre-fetch 1 YouTube result for the primary topic and return as prompt context.
-// Gracefully returns '' if YOUTUBE_API_KEY is absent or the request fails.
-async function buildYoutubeContext(subjectName: string, mainTopic: string): Promise<string> {
-  if (!process.env.YOUTUBE_API_KEY) return ''
-  const results = await searchYoutubeEducation({ query: `${subjectName} ${mainTopic}`, max_results: 1 })
-  if (results.length === 0) return ''
-  const r = results[0]
-  return `\nRECURSO SUGERIDO: Para o tópico "${mainTopic}", use no campo "tip" da primeira sessão: "${r.title}" — ${r.url} (${r.channel})`
+// Pre-fetch 1 YouTube result for the primary topic.
+// Returns null if YOUTUBE_API_KEY is absent or the lookup finds/fails: the plan is generated anyway.
+async function fetchVideo(subjectName: string, mainTopic: string): Promise<YouTubeResult | null> {
+  if (!process.env.YOUTUBE_API_KEY) return null
+  const [video] = await searchYoutubeEducation({ query: `${subjectName} ${mainTopic}`, max_results: 1 })
+  return video ?? null
+}
+
+const describeVideo = (video: YouTubeResult): string =>
+  `"${toSingleLine(video.title, MAX_VIDEO_TITLE_CHARS)}" — ${video.url}`
+
+const buildYoutubeContext = (video: YouTubeResult | null, mainTopic: string): string =>
+  video
+    ? `\nRECURSO SUGERIDO: Para o tópico "${mainTopic}", use no campo "tip" da primeira sessão: ${describeVideo(video)} (${toSingleLine(video.channel, 60)})`
+    : ''
+
+// A IA nem sempre copia a sugestão: o link é garantido aqui, no código.
+const ensureVideoTip = (schedule: ScheduleWeek[], video: YouTubeResult | null): ScheduleWeek[] => {
+  if (!video || JSON.stringify(schedule).includes(video.url)) return schedule
+  const [firstWeek, ...otherWeeks] = schedule
+  const [firstDay, ...otherDays] = firstWeek?.days ?? []
+  if (!firstWeek || !firstDay) return schedule
+
+  const suggestion = `Vídeo sugerido: ${describeVideo(video)}`
+  const tip = firstDay.tip ? `${firstDay.tip} ${suggestion}` : suggestion
+  return [{ ...firstWeek, days: [{ ...firstDay, tip }, ...otherDays] }, ...otherWeeks]
 }
 
 export async function generateAndSavePlan(input: PlanInput) {
@@ -90,10 +122,11 @@ export async function generateAndSavePlan(input: PlanInput) {
   const { systemPrompt } = routeSkill({ skill: 'generate-plan', studentLevel, urgency })
 
   // Pre-compute MCP enrichments (no extra LLM calls — injected as prompt context)
-  const [sm2Context, youtubeContext] = await Promise.all([
-    input.enableSm2 ? buildSm2Context(topics) : '',
-    input.enableYoutube ? buildYoutubeContext(subject.name, topics[0] ?? subject.name) : '',
-  ])
+  const mainTopic   = topics[0] ?? subject.name
+  const wantsVideo  = input.enableYoutube ?? input.learningFormats?.includes(VIDEO_FORMAT) ?? false
+  const sm2Context  = buildSm2Context(topics)
+  const video       = wantsVideo ? await fetchVideo(subject.name, mainTopic) : null
+  const youtubeContext = buildYoutubeContext(video, mainTopic)
 
   const userPrompt = generatePlanPrompt({
     subjectName: subject.name, topics,
@@ -109,7 +142,8 @@ export async function generateAndSavePlan(input: PlanInput) {
   const response = await generate(systemPrompt, userPrompt, maxTokens)
 
   // Checked before saving: a malformed plan is a 502 and the AI call is not refunded (it was billed).
-  const generatedPlan = parseGeneratedPlan(response, { maxWeeks: totalWeeks, maxDaysPerWeek: input.daysPerWeek })
+  const parsedPlan = parseGeneratedPlan(response, { maxWeeks: totalWeeks, maxDaysPerWeek: input.daysPerWeek })
+  const generatedPlan = { ...parsedPlan, schedule: ensureVideoTip(parsedPlan.schedule, video) }
 
   // A contagem e a gravação acontecem juntas no Postgres: a verificação feita antes da
   // IA não segura requisições simultâneas do mesmo aluno.

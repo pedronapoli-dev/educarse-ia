@@ -106,6 +106,7 @@ describe('PlanPage', () => {
 
     await screen.findByText('Introdução a limites')
     await user.click(screen.getByRole('button', { name: 'Marcar como concluído' }))
+    await user.click(screen.getByRole('button', { name: 'Confirmar conclusão' }))
 
     await waitFor(() => {
       expect(mockToastSuccess).toHaveBeenCalledWith('Sessão concluída! Mais um passo na sua jornada.')
@@ -124,10 +125,84 @@ describe('PlanPage', () => {
 
     await screen.findByText('Introdução a limites')
     await user.click(screen.getByRole('button', { name: 'Marcar como concluído' }))
+    await user.click(screen.getByRole('button', { name: 'Confirmar conclusão' }))
 
     await waitFor(() => {
       expect(mockToastError).toHaveBeenCalledWith('Não foi possível registrar a sessão. Tente novamente.')
     })
     expect(screen.getByRole('button', { name: 'Marcar como concluído' })).toBeInTheDocument()
+  })
+
+  it('avisa que concluir não pode ser desfeito e só conclui depois da confirmação', async () => {
+    mockUseParams.mockReturnValue({ id: 'plan-active' })
+    mockGet.mockResolvedValue({ plan: createActivePlan() })
+    mockCompleteSession.mockResolvedValue({ ok: true })
+
+    const user = userEvent.setup()
+    render(<PlanPage />)
+
+    await screen.findByText('Introdução a limites')
+    await user.click(screen.getByRole('button', { name: 'Marcar como concluído' }))
+
+    expect(screen.getByText(/não pode ser desfeita/)).toBeInTheDocument()
+    expect(mockCompleteSession).not.toHaveBeenCalled()
+  })
+
+  it('cancelar a confirmação mantém o dia pendente e esconde o aviso', async () => {
+    mockUseParams.mockReturnValue({ id: 'plan-active' })
+    mockGet.mockResolvedValue({ plan: createActivePlan() })
+
+    const user = userEvent.setup()
+    render(<PlanPage />)
+
+    await screen.findByText('Introdução a limites')
+    await user.click(screen.getByRole('button', { name: 'Marcar como concluído' }))
+    await user.click(screen.getByRole('button', { name: 'Cancelar' }))
+
+    expect(screen.queryByText(/não pode ser desfeita/)).not.toBeInTheDocument()
+    expect(mockCompleteSession).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Marcar como concluído' })).toBeEnabled()
+  })
+
+  it('não mostra confirmação nem permite concluir de novo um dia já concluído', async () => {
+    mockUseParams.mockReturnValue({ id: 'plan-done' })
+    const plan = createActivePlan()
+    plan.schedule[0].days[0].completed = true
+    mockGet.mockResolvedValue({ plan })
+
+    const user = userEvent.setup()
+    render(<PlanPage />)
+
+    await screen.findByText('Introdução a limites')
+    await user.click(screen.getByRole('button', { name: 'Concluído' }))
+
+    expect(screen.queryByText(/não pode ser desfeita/)).not.toBeInTheDocument()
+    expect(mockCompleteSession).not.toHaveBeenCalled()
+  })
+
+  it('transforma links de vídeo da dica em links clicáveis seguros', async () => {
+    mockUseParams.mockReturnValue({ id: 'plan-active' })
+    const plan = createActivePlan()
+    plan.schedule[0].days[0].tip = 'Veja "Limites" — https://www.youtube.com/watch?v=abc123 (Canal).'
+    mockGet.mockResolvedValue({ plan })
+
+    render(<PlanPage />)
+
+    const link = await screen.findByRole('link', { name: 'https://www.youtube.com/watch?v=abc123' })
+    expect(link).toHaveAttribute('href', 'https://www.youtube.com/watch?v=abc123')
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', expect.stringContaining('noopener'))
+  })
+
+  it('não cria link para esquemas que não sejam http(s)', async () => {
+    mockUseParams.mockReturnValue({ id: 'plan-active' })
+    const plan = createActivePlan()
+    plan.schedule[0].days[0].tip = 'Clique em javascript:alert(1) ou data:text/html,x'
+    mockGet.mockResolvedValue({ plan })
+
+    render(<PlanPage />)
+
+    await screen.findByText(/javascript:alert/)
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
   })
 })
