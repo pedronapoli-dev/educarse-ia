@@ -133,3 +133,33 @@ describe('NewPlanPage — ementário', () => {
     expect(generatedSubjectIds()).toEqual(['subject-0'])
   })
 })
+
+describe('NewPlanPage — dias por semana', () => {
+  const openConfigure = async () => {
+    await uploadEmentario()
+    await toggle('Cálculo I')
+    await continueFromSelection()
+    await goToConfigure()
+  }
+
+  it('mostra só a contagem de dias, sem nomes de dia da semana', async () => {
+    await openConfigure()
+
+    for (const count of [1, 2, 3, 4, 5, 6, 7])
+      expect(screen.getByRole('button', { name: String(count) })).toBeInTheDocument()
+    for (const weekday of ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'])
+      expect(screen.queryByText(weekday)).not.toBeInTheDocument()
+  })
+
+  it('envia a contagem escolhida e o formato vídeos ao gerar o plano', async () => {
+    await openConfigure()
+    await user.click(screen.getByRole('button', { name: '3' }))
+    expect(screen.getByText('3×')).toBeInTheDocument()
+
+    mockGenerate.mockResolvedValue({ plan: { id: 'plan-x' } })
+    await generateAll()
+
+    await waitFor(() => expect(mockGenerate).toHaveBeenCalled())
+    expect(mockGenerate.mock.calls[0][0]).toMatchObject({ days_per_week: 3 })
+  })
+})
