@@ -16,7 +16,7 @@ const TermosPage = () => {
         </Link>
 
         <h1 className="mt-6 font-display text-2xl font-bold text-text sm:text-3xl">Termos de Uso</h1>
-        <p className="mt-2 text-xs text-text-subtle">Última atualização: 19 de dezembro de 2026</p>
+        <p className="mt-2 text-xs text-text-subtle">Última atualização: 20 de dezembro de 2026</p>
 
         <div className="mt-8 space-y-8 text-sm leading-relaxed text-text-muted">
           <section>
@@ -94,6 +94,16 @@ const TermosPage = () => {
               instituições de ensino ou bibliografia oficial. Use o conteúdo gerado como apoio aos seus
               estudos, sempre verificando informações importantes em fontes confiáveis.
             </p>
+            <p className="mt-2">
+              <span className="font-medium text-text">Reaproveitamento de exercícios.</span> Para reduzir
+              custos e melhorar a qualidade das questões, podemos oferecer a outros estudantes que estejam
+              estudando o mesmo tópico exercícios que já foram gerados para alguém. Esses exercícios
+              não incluem sua ementa, seu objetivo de estudo, seus dados pessoais nem suas respostas, e
+              podem ser retirados ou substituídos se forem reportados como errados ou se apresentarem
+              desempenho ruim. Como informado na{' '}
+              <Link href="/privacidade" className="underline hover:text-text">Política de Privacidade</Link>,
+              você pode se opor a esse uso.
+            </p>
           </section>
 
           <section>
@@ -103,6 +113,27 @@ const TermosPage = () => {
               garante que possui o direito de compartilhá-lo. É proibido usar o educar-se-ia para enviar
               conteúdo ilegal, ofensivo, ou para tentar acessar dados de outros usuários ou comprometer a
               segurança do serviço.
+            </p>
+            <p className="mt-2">
+              <span className="font-medium text-text">Licença para usar o que você envia.</span> Ao enviar
+              uma ementa ou outro texto, você nos concede uma licença não exclusiva, gratuita e válida
+              enquanto o serviço existir, para usá-lo com a finalidade de gerar seus planos e exercícios
+              e de gerar exercícios que podem ser oferecidos a outros estudantes, conforme a seção 5. Seu
+              material em si, como a ementa, não é mostrado a outros usuários. Você continua titular do
+              que enviou.
+            </p>
+            <p className="mt-2">
+              Envie apenas o que costuma constar em uma ementa. Evite documentos com dados pessoais de
+              terceiros, como contatos de docentes ou listas de alunos.
+            </p>
+            <p className="mt-2">
+              <span className="font-medium text-text">Retirada de conteúdo.</span> Se você é docente ou
+              representa uma instituição e acredita que um exercício reaproveitado foi gerado a partir de
+              material seu sem autorização, escreva para{' '}
+              <a href="mailto:contato@educarse-ia.com.br" className="underline hover:text-text">
+                contato@educarse-ia.com.br
+              </a>{' '}
+              indicando o material. Avaliaremos o pedido e retiraremos os exercícios em questão.
             </p>
           </section>
 
