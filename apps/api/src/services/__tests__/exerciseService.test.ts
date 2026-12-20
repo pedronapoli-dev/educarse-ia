@@ -174,7 +174,7 @@ describe('generateAndSaveExercises', () => {
 const capturingInsert = () => {
   const captured: { rows: Array<Record<string, unknown>>; requestLog: unknown[] } = { rows: [], requestLog: [] }
   let table = ''
-  mockFrom.mockImplementation((name: string) => { table = name; return mockChain })
+  mockFrom.mockImplementation((name?: string) => { table = name ?? ''; return mockChain })
   mockChain.insert = vi.fn((rows: Array<Record<string, unknown>>) => {
     if (table === 'exercise_generation_log') captured.requestLog.push(rows)
     else captured.rows = rows
