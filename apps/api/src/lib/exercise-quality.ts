@@ -6,10 +6,13 @@ import type { GeneratedExercise } from './ai-output'
 
 export type RandomSource = () => number
 
-export type Giveaway = 'duplicate-options' | 'correct-option-much-longer'
+export type Giveaway = 'duplicate-options' | 'correct-option-much-longer' | 'all-of-the-above'
 
 const MIN_LONG_CORRECT_CHARS = 40
 const GIVEAWAY_LENGTH_RATIO  = 2
+
+// Haladyna et al. (2002): "Avoid All-of-the-above" (none-of-the-above is only "use carefully", so it is not blocked).
+const ALL_OF_THE_ABOVE = /(?<![\p{L}])todas\s+(as\s+)?(anteriores|alternativas|opções|acima)(?![\p{L}])/iu
 
 const hasChoices = (exercise: GeneratedExercise): boolean => exercise.options.length >= 2
 
@@ -58,6 +61,8 @@ export const findGiveaways = (exercise: GeneratedExercise): Giveaway[] => {
   const longestOther = Math.max(...exercise.options.filter(option => option !== correct).map(option => option.text.length))
   if (correct && correct.text.length >= MIN_LONG_CORRECT_CHARS && correct.text.length > GIVEAWAY_LENGTH_RATIO * longestOther)
     giveaways.push('correct-option-much-longer')
+
+  if (exercise.options.some(option => ALL_OF_THE_ABOVE.test(option.text))) giveaways.push('all-of-the-above')
 
   return giveaways
 }

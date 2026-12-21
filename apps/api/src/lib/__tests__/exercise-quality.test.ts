@@ -129,3 +129,23 @@ describe('findGiveaways', () => {
       .toContain('correct-option-much-longer')
   })
 })
+
+describe('findGiveaways: all-of-the-above (Haladyna et al., 2002)', () => {
+  const withTexts = (texts: string[]): GeneratedExercise => ({
+    ...multipleChoice('h'),
+    options: texts.map((text, position) => ({ key: (['a', 'b', 'c', 'd'] as const)[position], text })),
+    answer: 'a',
+  })
+
+  it.each(['Todas as anteriores', 'todas as alternativas estão corretas', 'Todas acima'])('reprova "%s"', (text) => {
+    expect(findGiveaways(withTexts(['Reduz o acoplamento', 'Aumenta o custo', 'Elimina testes', text]))).toContain('all-of-the-above')
+  })
+
+  it('não bloqueia "nenhuma das anteriores" (a fonte só pede cuidado)', () => {
+    expect(findGiveaways(withTexts(['Reduz o acoplamento', 'Aumenta o custo', 'Elimina testes', 'Nenhuma das anteriores']))).toEqual([])
+  })
+
+  it('não confunde "todas" em frase comum', () => {
+    expect(findGiveaways(withTexts(['Valida todas as entradas', 'Aumenta o custo', 'Elimina os testes', 'Torna o código lento']))).toEqual([])
+  })
+})
