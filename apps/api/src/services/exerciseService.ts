@@ -3,7 +3,7 @@ import type { UsageContext } from '../lib/anthropic'
 import { AiResponseError } from '../lib/ai-response-error'
 import { parseExerciseReview, parseGeneratedExercises } from '../lib/ai-output'
 import type { GeneratedExercise } from '../lib/ai-output'
-import { balanceCorrectPositions, dropNearDuplicates, findGiveaways } from '../lib/exercise-quality'
+import { balanceCorrectPositions, findGiveaways } from '../lib/exercise-quality'
 import { supabase } from '../lib/supabase'
 import {
   DEFAULT_EXERCISE_COUNT, GENERATE_EXERCISES_SYSTEM, REVIEW_EXERCISES_SYSTEM,
@@ -108,11 +108,11 @@ export const generateAndSaveExercises = async (params: {
   // Checked before saving: a malformed list is a 502 and the AI call is not refunded (it was billed).
   const generated = parseGeneratedExercises(response, { maxCount: requested })
 
-  const withoutGiveaways = dropNearDuplicates(generated.filter(exercise => findGiveaways(exercise).length === 0))
+  const withoutGiveaways = generated.filter(exercise => findGiveaways(exercise).length === 0)
   const droppedByChecks = generated.length - withoutGiveaways.length
   if (withoutGiveaways.length === 0) {
     recordExerciseRequest(identity, { requested, generated: generated.length, dropped_by_checks: droppedByChecks, rejected_by_review: 0, accepted: 0 })
-    console.warn('[AI] every generated exercise was rejected by the code checks')
+    console.warn('[AI] every generated exercise was rejected by the giveaway checks')
     throw new AiResponseError('invalid', null)
   }
 

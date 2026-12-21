@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { balanceCorrectPositions, findGiveaways, dropNearDuplicates } from '../exercise-quality'
+import { balanceCorrectPositions, findGiveaways } from '../exercise-quality'
 import type { GeneratedExercise } from '../ai-output'
 
 const multipleChoice = (id: string, correctText = `certa ${id}`, optionCount = 4): GeneratedExercise => {
@@ -130,80 +130,22 @@ describe('findGiveaways', () => {
   })
 })
 
-describe('findGiveaways: regras de Haladyna sem IA', () => {
-  const withTexts = (texts: string[], answerIndex = 0, question = 'Qual afirmação descreve o conceito?'): GeneratedExercise => ({
+describe('findGiveaways: all-of-the-above (Haladyna et al., 2002)', () => {
+  const withTexts = (texts: string[]): GeneratedExercise => ({
     ...multipleChoice('h'),
-    question,
     options: texts.map((text, position) => ({ key: (['a', 'b', 'c', 'd'] as const)[position], text })),
-    answer: (['a', 'b', 'c', 'd'] as const)[answerIndex],
+    answer: 'a',
   })
 
-  it.each(['Todas as anteriores', 'Nenhuma das anteriores', 'todas as alternativas estão corretas', 'Nenhuma das alternativas'])(
-    'reprova a alternativa "%s"', (text) => {
-      expect(findGiveaways(withTexts(['Reduz o acoplamento', 'Aumenta o custo', 'Elimina testes', text]))).toContain('all-or-none-of-the-above')
-    })
-
-  it('não confunde "todas" em frase comum com "todas as anteriores"', () => {
-    expect(findGiveaways(withTexts(['Aplica a regra a todas as entradas válidas', 'Aumenta o custo', 'Elimina testes', 'Torna lento']))).not.toContain('all-or-none-of-the-above')
+  it.each(['Todas as anteriores', 'todas as alternativas estão corretas', 'Todas acima'])('reprova "%s"', (text) => {
+    expect(findGiveaways(withTexts(['Reduz o acoplamento', 'Aumenta o custo', 'Elimina testes', text]))).toContain('all-of-the-above')
   })
 
-  it('reprova quando só as erradas trazem termos absolutos (a correta é a única sem "sempre/nunca")', () => {
-    const exercise = withTexts(['Depende do contexto de uso', 'Sempre piora o desempenho', 'Nunca é recomendado', 'Resolve todos os problemas'])
-    expect(findGiveaways(exercise)).toContain('absolute-words-in-distractors')
+  it('não bloqueia "nenhuma das anteriores" (a fonte só pede cuidado)', () => {
+    expect(findGiveaways(withTexts(['Reduz o acoplamento', 'Aumenta o custo', 'Elimina testes', 'Nenhuma das anteriores']))).toEqual([])
   })
 
-  it('aceita um único termo absoluto em uma errada', () => {
-    const exercise = withTexts(['Depende do contexto de uso', 'Sempre piora o desempenho', 'Reduz o acoplamento', 'Torna o código mais lento'])
-    expect(findGiveaways(exercise)).not.toContain('absolute-words-in-distractors')
-  })
-
-  it('aceita termos absolutos quando a correta também os tem', () => {
-    const exercise = withTexts(['Sempre retorna o mesmo valor', 'Sempre piora o desempenho', 'Nunca é recomendado', 'Depende do contexto'])
-    expect(findGiveaways(exercise)).not.toContain('absolute-words-in-distractors')
-  })
-
-  it('reprova quando o enunciado já traz a correta por extenso', () => {
-    const exercise = withTexts(
-      ['reduz o acoplamento entre os módulos do sistema', 'Aumenta o custo', 'Elimina testes', 'Torna lento'],
-      0, 'Um sistema que reduz o acoplamento entre os módulos do sistema tende a ser mais fácil de manter. O que isso indica?',
-    )
-    expect(findGiveaways(exercise)).toContain('answer-in-stem')
-  })
-
-  it('não reprova correta curta que aparece no enunciado', () => {
-    const exercise = withTexts(['Singleton', 'Observer', 'Facade', 'Builder'], 0, 'Qual padrão, como o Singleton, garante uma única instância?')
-    expect(findGiveaways(exercise)).not.toContain('answer-in-stem')
-  })
-
-  it('questão aberta não passa pelas regras de alternativas', () => {
-    const open: GeneratedExercise = { question: 'Explique com suas palavras.', options: [], answer: '', explanation: '', type: 'metacognitiva', scaffolded_hint: null }
-    expect(findGiveaways(open)).toEqual([])
-  })
-})
-
-describe('dropNearDuplicates', () => {
-  const asking = (question: string): GeneratedExercise => ({ ...multipleChoice('d'), question })
-
-  it('mantém a primeira e descarta a repetida com redação quase igual', () => {
-    const first = asking('Qual é o principal benefício de reduzir o acoplamento entre módulos de um sistema?')
-    const second = asking('Qual o principal benefício de reduzir o acoplamento entre os módulos de um sistema?')
-    expect(dropNearDuplicates([first, second])).toEqual([first])
-  })
-
-  it('mantém questões diferentes sobre o mesmo tema', () => {
-    const batch = [
-      asking('Qual é o principal benefício de reduzir o acoplamento entre módulos de um sistema?'),
-      asking('Em qual situação o alto acoplamento dificulta a troca de uma biblioteca de persistência?'),
-    ]
-    expect(dropNearDuplicates(batch)).toEqual(batch)
-  })
-
-  it('não compara enunciados curtos demais', () => {
-    const batch = [asking('Qual padrão resolve isso?'), asking('Qual padrão resolve isso?')]
-    expect(dropNearDuplicates(batch)).toEqual(batch)
-  })
-
-  it('preserva a ordem e aceita lista vazia', () => {
-    expect(dropNearDuplicates([])).toEqual([])
+  it('não confunde "todas" em frase comum', () => {
+    expect(findGiveaways(withTexts(['Valida todas as entradas', 'Aumenta o custo', 'Elimina os testes', 'Torna o código lento']))).toEqual([])
   })
 })
