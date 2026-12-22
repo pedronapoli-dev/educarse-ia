@@ -1,10 +1,10 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { recordBilledResponse } from './ai-billing'
+import { computeCostUsd, modelForOperation, type AiModel } from './ai-models'
 import { AiResponseError } from './ai-response-error'
 import { supabase } from './supabase'
 
 export const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY! })
-export const MODEL = 'claude-sonnet-4-6'
 
 export { AiResponseError, type AiResponseFailure } from './ai-response-error'
 
@@ -54,13 +54,14 @@ export const generateFromPdf = async (
     source: { type: 'base64', media_type: 'application/pdf', data: pdfBase64 },
   }
 
+  const model = modelForOperation(usage?.operation ?? 'generateFromPdf')
   const message = await createMessage({
-    model: MODEL,
+    model,
     max_tokens: maxTokens,
     system: systemPrompt,
     messages: [{ role: 'user', content: [documentBlock, { type: 'text', text: userPrompt }] }],
   })
-  logUsage('generateFromPdf', message.usage, usage)
+  logUsage('generateFromPdf', model, message.usage, usage)
   return extractText('generateFromPdf', message)
 }
 
@@ -78,13 +79,14 @@ export const generate = async (
   maxTokens = 4096,
   usage?: UsageContext,
 ): Promise<string> => {
+  const model = modelForOperation(usage?.operation ?? 'generate')
   const message = await createMessage({
-    model: MODEL,
+    model,
     max_tokens: maxTokens,
     system: systemPrompt,
     messages: [{ role: 'user', content: userPrompt }],
   })
-  logUsage('generate', message.usage, usage)
+  logUsage('generate', model, message.usage, usage)
   return extractText('generate', message)
 }
 
@@ -119,6 +121,7 @@ export const generateWithTools = async (
   maxIterations = 4,
   usage?: UsageContext,
 ): Promise<string> => {
+  const model = modelForOperation(usage?.operation ?? 'generateWithTools')
   const messages: Anthropic.MessageParam[] = [
     { role: 'user', content: userPrompt },
   ]
@@ -126,13 +129,13 @@ export const generateWithTools = async (
   for (let iteration = 1; iteration <= maxIterations; iteration++) {
     const label = `generateWithTools:iter${iteration}`
     const response = await createMessage({
-      model: MODEL,
+      model,
       max_tokens: maxTokens,
       system: systemPrompt,
       tools,
       messages,
     })
-    logUsage(label, response.usage, usage)
+    logUsage(label, model, response.usage, usage)
 
     if (response.stop_reason !== 'tool_use') return extractText(label, response)
 
@@ -146,11 +149,11 @@ export const generateWithTools = async (
   throw new Error('generateWithTools: limite de iterações atingido sem resposta final')
 }
 
-const logUsage = (label: string, usage: Anthropic.Usage, context?: UsageContext): void => {
+const logUsage = (label: string, model: AiModel, usage: Anthropic.Usage, context?: UsageContext): void => {
   recordBilledResponse()
 
-  const cost = (usage.input_tokens * 3 + usage.output_tokens * 15) / 1_000_000
-  console.info(`[AI] ${label} — in: ${usage.input_tokens} | out: ${usage.output_tokens} | ~$${cost.toFixed(5)}`)
+  const cost = computeCostUsd(model, usage)
+  console.info(`[AI] ${label} (${model}) — in: ${usage.input_tokens} | out: ${usage.output_tokens} | ~$${cost.toFixed(5)}`)
 
   // Fire-and-forget: persiste no banco para o dashboard de auditoria.
   // Falhas são silenciosas — nunca bloqueiam a resposta ao usuário.
@@ -158,7 +161,7 @@ const logUsage = (label: string, usage: Anthropic.Usage, context?: UsageContext)
     operation:     context?.operation ?? label,
     user_id:       context?.userId ?? null,
     plan_id:       context?.planId ?? null,
-    model:         MODEL,
+    model,
     input_tokens:  usage.input_tokens,
     output_tokens: usage.output_tokens,
     cost_usd:      cost,
