@@ -73,11 +73,13 @@ const planContext = {
   },
 }
 
-const approveAll = (count: number) => JSON.stringify(Array.from({ length: count }, (_, index) => ({ index, approve: true })))
+const generatedJson = (exercises: unknown[]) => JSON.stringify({ exercises })
+const reviewJson = (verdicts: unknown[]) => JSON.stringify({ verdicts })
+const approveAll = (count: number) => reviewJson(Array.from({ length: count }, (_, index) => ({ index, approve: true })))
 
 // Primeira chamada de generate() cria as questões; a segunda é o revisor.
 const arrangeGeneration = (exercises: unknown[], review: string = approveAll(exercises.length)) => {
-  mockGenerate.mockResolvedValueOnce(JSON.stringify(exercises)).mockResolvedValueOnce(review)
+  mockGenerate.mockResolvedValueOnce(generatedJson(exercises)).mockResolvedValueOnce(review)
 }
 
 beforeEach(() => {
@@ -105,7 +107,7 @@ describe('generateAndSaveExercises', () => {
     expect(result[0]).not.toHaveProperty('explanation')
   })
 
-  it('lança AiResponseError 502 sem gravar nada quando a IA retorna um objeto em vez de array', async () => {
+  it('lança AiResponseError 502 sem gravar nada quando a IA retorna um objeto sem a lista de questões', async () => {
     // given
     mockGenerate.mockResolvedValueOnce(JSON.stringify({ not: 'an array' }))
     // when / then
@@ -120,7 +122,7 @@ describe('generateAndSaveExercises', () => {
     ['sem enunciado',                { ...rawExercise, question: undefined }],
   ])('lança AiResponseError 502 sem gravar nada quando a questão vem %s', async (_label, malformed) => {
     // given
-    mockGenerate.mockResolvedValueOnce(JSON.stringify([malformed]))
+    mockGenerate.mockResolvedValueOnce(generatedJson([malformed]))
     // when / then
     await expect(generateAndSaveExercises(baseParams))
       .rejects.toMatchObject({ name: 'AiResponseError', statusCode: 502, failure: 'invalid' })
@@ -129,7 +131,7 @@ describe('generateAndSaveExercises', () => {
 
   it('recusa mais questões que as pedidas', async () => {
     // given: pediu 1, veio 2
-    mockGenerate.mockResolvedValueOnce(JSON.stringify([rawExercise, rawExercise]))
+    mockGenerate.mockResolvedValueOnce(generatedJson([rawExercise, rawExercise]))
     // when / then
     await expect(generateAndSaveExercises({ ...baseParams, count: 1 }))
       .rejects.toMatchObject({ name: 'AiResponseError', failure: 'invalid' })
@@ -260,7 +262,7 @@ describe('generateAndSaveExercises — registro de uso', () => {
 
   it('registra quantas questões foram pedidas, geradas, descartadas pelo código, reprovadas e aceitas', async () => {
     const withGiveaway = { ...mc('dica'), options: [{ key: 'a', text: 'igual' }, { key: 'b', text: 'igual' }, { key: 'c', text: 'outra' }, { key: 'd', text: 'mais uma' }] }
-    arrangeGeneration([mc('boa'), mc('fraca'), withGiveaway], JSON.stringify([{ index: 0, approve: true }, { index: 1, approve: false }]))
+    arrangeGeneration([mc('boa'), mc('fraca'), withGiveaway], reviewJson([{ index: 0, approve: true }, { index: 1, approve: false }]))
     const captured = capturingInsert()
     await generateAndSaveExercises({ ...baseParams, count: 3 })
     await vi.waitFor(() => expect(captured.requestLog).toHaveLength(1))
@@ -271,7 +273,7 @@ describe('generateAndSaveExercises — registro de uso', () => {
   })
 
   it('registra também a requisição em que o revisor reprova tudo', async () => {
-    arrangeGeneration([mc('1')], JSON.stringify([{ index: 0, approve: false }]))
+    arrangeGeneration([mc('1')], reviewJson([{ index: 0, approve: false }]))
     const captured = capturingInsert()
     await expect(generateAndSaveExercises(baseParams)).rejects.toMatchObject({ statusCode: 502 })
     await vi.waitFor(() => expect(captured.requestLog).toHaveLength(1))
@@ -281,7 +283,7 @@ describe('generateAndSaveExercises — registro de uso', () => {
 
 describe('generateAndSaveExercises — revisão da qualidade', () => {
   it('descarta a questão fraca reprovada pelo revisor e grava só as aprovadas', async () => {
-    arrangeGeneration([mc('boa'), mc('fraca')], JSON.stringify([{ index: 0, approve: true }, { index: 1, approve: false, reason: 'trivial' }]))
+    arrangeGeneration([mc('boa'), mc('fraca')], reviewJson([{ index: 0, approve: true }, { index: 1, approve: false, reason: 'trivial' }]))
     const captured = capturingInsert()
     const result = await generateAndSaveExercises({ ...baseParams, count: 2 })
     expect(captured.rows).toHaveLength(1)
@@ -300,7 +302,7 @@ describe('generateAndSaveExercises — revisão da qualidade', () => {
   })
 
   it('se o revisor reprova todas, falha com 502 sem gravar nada', async () => {
-    arrangeGeneration([mc('1'), mc('2')], JSON.stringify([{ index: 0, approve: false }, { index: 1, approve: false }]))
+    arrangeGeneration([mc('1'), mc('2')], reviewJson([{ index: 0, approve: false }, { index: 1, approve: false }]))
     await expect(generateAndSaveExercises({ ...baseParams, count: 2 }))
       .rejects.toMatchObject({ name: 'AiResponseError', statusCode: 502 })
     expect(mockFrom).not.toHaveBeenCalledWith('exercises')
@@ -313,7 +315,7 @@ describe('generateAndSaveExercises — revisão da qualidade', () => {
   })
 
   it('erro de rede no revisor é propagado (a chamada é estornada pela rota)', async () => {
-    mockGenerate.mockResolvedValueOnce(JSON.stringify([mc('1')])).mockRejectedValueOnce(new Error('rede'))
+    mockGenerate.mockResolvedValueOnce(generatedJson([mc('1')])).mockRejectedValueOnce(new Error('rede'))
     await expect(generateAndSaveExercises(baseParams)).rejects.toThrow('rede')
     expect(mockFrom).not.toHaveBeenCalledWith('exercises')
   })
@@ -323,7 +325,7 @@ describe('generateAndSaveExercises — revisão da qualidade', () => {
       { key: 'a', text: 'Padrão que separa a construção de um objeto complexo de sua representação, permitindo criar diferentes representações pelo mesmo processo' },
       { key: 'b', text: 'Singleton' }, { key: 'c', text: 'Observer' }, { key: 'd', text: 'Facade' },
     ] }
-    arrangeGeneration([giveaway, mc('boa')], JSON.stringify([{ index: 0, approve: true }]))
+    arrangeGeneration([giveaway, mc('boa')], reviewJson([{ index: 0, approve: true }]))
     const captured = capturingInsert()
     await generateAndSaveExercises({ ...baseParams, count: 2 })
     expect(captured.rows.map(row => row.question)).toEqual(['Pergunta boa'])
@@ -336,7 +338,7 @@ describe('generateAndSaveExercises — revisão da qualidade', () => {
       { key: 'a', text: 'Resposta correta muito longa e detalhada que destoa de todas as outras alternativas do enunciado' },
       { key: 'b', text: 'Não' }, { key: 'c', text: 'Talvez' }, { key: 'd', text: 'Sim' },
     ] }
-    mockGenerate.mockResolvedValueOnce(JSON.stringify([giveaway]))
+    mockGenerate.mockResolvedValueOnce(generatedJson([giveaway]))
     await expect(generateAndSaveExercises(baseParams)).rejects.toMatchObject({ name: 'AiResponseError', statusCode: 502 })
     expect(mockGenerate).toHaveBeenCalledTimes(1)
   })

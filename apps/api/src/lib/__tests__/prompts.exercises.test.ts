@@ -77,7 +77,7 @@ describe('generateExercisesPrompt — contexto da disciplina', () => {
   it('o mesmo prompt continua pedindo o JSON no formato esperado', () => {
     const prompt = generateExercisesPrompt(richContext)
     expect(prompt).toContain('"answer"')
-    expect(prompt).toContain('Retorne SOMENTE o array JSON')
+    expect(prompt).toContain('Retorne SOMENTE o objeto JSON')
   })
 })
 

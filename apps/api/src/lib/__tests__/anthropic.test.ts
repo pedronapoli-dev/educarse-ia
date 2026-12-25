@@ -346,3 +346,33 @@ describe('generateWithTools', () => {
     ).rejects.toThrow('Resposta inesperada da IA')
   })
 })
+
+// ── structured output ─────────────────────────────────────────────────────────
+
+describe('saída estruturada', () => {
+  const schema = { type: 'object', properties: { question: { type: 'string' } }, required: ['question'], additionalProperties: false }
+
+  it('envia o schema em output_config e devolve o texto sem cortar blocos de código dentro do JSON', async () => {
+    const reply = JSON.stringify({ question: 'O que imprime?\n```js\nconsole.log(1)\n```' })
+    mockCreate.mockResolvedValueOnce(textResponse(reply))
+
+    const response = await generate('system', 'user', 512, undefined, schema)
+
+    expect(response).toBe(reply)
+    expect(mockCreate.mock.calls[0][0]).toMatchObject({ output_config: { format: { type: 'json_schema', schema } } })
+  })
+
+  it('não envia output_config quando o chamador não pede schema', async () => {
+    mockCreate.mockResolvedValueOnce(textResponse('{"ok":true}'))
+
+    await generate('system', 'user')
+
+    expect(mockCreate.mock.calls[0][0]).not.toHaveProperty('output_config')
+  })
+
+  it('continua recusando resposta truncada', async () => {
+    mockCreate.mockResolvedValueOnce(textResponse('{"question":"O que', 'max_tokens'))
+
+    await expect(generate('system', 'user', 512, undefined, schema)).rejects.toMatchObject({ failure: 'truncated' })
+  })
+})
