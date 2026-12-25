@@ -1,7 +1,7 @@
 import { generate } from '../lib/anthropic'
 import type { UsageContext } from '../lib/anthropic'
 import { AiResponseError } from '../lib/ai-response-error'
-import { parseExerciseReview, parseGeneratedExercises } from '../lib/ai-output'
+import { EXERCISES_SCHEMA, EXERCISE_REVIEW_SCHEMA, parseExerciseReview, parseGeneratedExercises } from '../lib/ai-output'
 import type { GeneratedExercise } from '../lib/ai-output'
 import { balanceCorrectPositions, findGiveaways } from '../lib/exercise-quality'
 import { supabase } from '../lib/supabase'
@@ -81,6 +81,7 @@ const keepApproved = async (
     reviewExercisesPrompt({ ...prompt, questions: exercises.map(({ question, options, answer }) => ({ question, options, answer })) }),
     REVIEW_MAX_TOKENS,
     usage,
+    EXERCISE_REVIEW_SCHEMA,
   )
   const verdicts = parseExerciseReview(response, exercises.length)
   for (const { index, approve, reason } of verdicts)
@@ -104,6 +105,7 @@ export const generateAndSaveExercises = async (params: {
     generateExercisesPrompt({ topic: params.topic, subjectName: params.subjectName, course, count: params.count, bloomLevel: params.bloomLevel, planPhase: params.planPhase, context }),
     GENERATION_MAX_TOKENS,
     { operation: 'exercises:generate', ...identity },
+    EXERCISES_SCHEMA,
   )
   // Checked before saving: a malformed list is a 502 and the AI call is not refunded (it was billed).
   const generated = parseGeneratedExercises(response, { maxCount: requested })

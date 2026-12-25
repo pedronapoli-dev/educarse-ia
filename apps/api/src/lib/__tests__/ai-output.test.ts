@@ -152,7 +152,7 @@ const openQuestion = {
 
 const exerciseLimits = { maxCount: 3 }
 
-const exercisesJson = (...exercises: Record<string, unknown>[]): string => JSON.stringify(exercises)
+const exercisesJson = (...exercises: Record<string, unknown>[]): string => JSON.stringify({ exercises })
 
 describe('parseGeneratedExercises', () => {
   it('aceita questões de múltipla escolha válidas', () => {
@@ -176,11 +176,11 @@ describe('parseGeneratedExercises', () => {
   })
 
   it('recusa resposta que não é uma lista', () => {
-    expectInvalid(() => parseGeneratedExercises(JSON.stringify(multipleChoice), exerciseLimits))
+    expectInvalid(() => parseGeneratedExercises(JSON.stringify([multipleChoice]), exerciseLimits))
   })
 
   it('recusa lista vazia', () => {
-    expectInvalid(() => parseGeneratedExercises('[]', exerciseLimits))
+    expectInvalid(() => parseGeneratedExercises(exercisesJson(), exerciseLimits))
   })
 
   it('recusa mais questões que as pedidas', () => {
@@ -206,7 +206,7 @@ describe('parseGeneratedExercises', () => {
 
 
 describe('parseExerciseReview', () => {
-  const verdicts = (...items: Array<{ index: number; approve: boolean; reason?: string }>) => JSON.stringify(items)
+  const verdicts = (...items: Array<{ index: number; approve: boolean; reason?: string }>) => JSON.stringify({ verdicts: items })
 
   it('lê um veredito por questão', () => {
     const result = parseExerciseReview(verdicts({ index: 0, approve: true }, { index: 1, approve: false, reason: 'abstrata' }), 2)
@@ -223,7 +223,7 @@ describe('parseExerciseReview', () => {
     ['índice repetido',               verdicts({ index: 0, approve: true }, { index: 0, approve: false }), 2],
     ['índice fora do intervalo',      verdicts({ index: 0, approve: true }, { index: 5, approve: true }), 2],
     ['índice negativo',               verdicts({ index: -1, approve: true }), 1],
-    ['approve não booleano',          JSON.stringify([{ index: 0, approve: 'sim' }]), 1],
+    ['approve não booleano',          JSON.stringify({ verdicts: [{ index: 0, approve: 'sim' }] }), 1],
     ['lista vazia',                   '[]', 1],
     ['objeto em vez de lista',        '{"index":0,"approve":true}', 1],
     ['JSON inválido',                 'não é json', 1],
@@ -232,7 +232,7 @@ describe('parseExerciseReview', () => {
   })
 
   it('descarta motivo que não é texto em vez de falhar', () => {
-    const result = parseExerciseReview(JSON.stringify([{ index: 0, approve: false, reason: 42 }]), 1)
+    const result = parseExerciseReview(JSON.stringify({ verdicts: [{ index: 0, approve: false, reason: 42 }] }), 1)
     expect(result[0].reason).toBeNull()
   })
 })

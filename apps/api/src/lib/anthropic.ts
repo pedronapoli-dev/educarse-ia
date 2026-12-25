@@ -16,6 +16,8 @@ export interface UsageContext {
   planId?:   string
 }
 
+export type JsonSchema = Anthropic.JSONOutputFormat['schema']
+
 const assertUsableStopReason = (label: string, stopReason: Anthropic.StopReason | null): void => {
   if (stopReason === 'max_tokens') {
     console.warn(`[AI] ${label} — truncated at max_tokens`)
@@ -27,13 +29,15 @@ const assertUsableStopReason = (label: string, stopReason: Anthropic.StopReason 
   }
 }
 
-const extractText = (label: string, message: Anthropic.Message): string => {
+// A reply constrained by a schema is already JSON and is returned untouched: fence stripping
+// would cut the response down to a code block quoted inside one of its strings.
+const extractText = (label: string, message: Anthropic.Message, schema?: JsonSchema): string => {
   assertUsableStopReason(label, message.stop_reason)
   const textBlock = message.content.find(
     (block): block is Anthropic.TextBlock => block.type === 'text',
   )
   if (!textBlock) throw new AiResponseError('unexpected', message.stop_reason)
-  return stripCodeFences(textBlock.text)
+  return schema ? textBlock.text : stripCodeFences(textBlock.text)
 }
 
 // Every call streams and waits for the final message: plan generation asks for up to
@@ -78,6 +82,7 @@ export const generate = async (
   userPrompt: string,
   maxTokens = 4096,
   usage?: UsageContext,
+  schema?: JsonSchema,
 ): Promise<string> => {
   const model = modelForOperation(usage?.operation ?? 'generate')
   const message = await createMessage({
@@ -85,9 +90,10 @@ export const generate = async (
     max_tokens: maxTokens,
     system: systemPrompt,
     messages: [{ role: 'user', content: userPrompt }],
+    ...(schema && { output_config: { format: { type: 'json_schema', schema } } }),
   })
   logUsage('generate', model, message.usage, usage)
-  return extractText('generate', message)
+  return extractText('generate', message, schema)
 }
 
 const runTool = async (

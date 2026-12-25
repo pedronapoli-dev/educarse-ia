@@ -145,11 +145,42 @@ export interface ExerciseOutputLimits {
   maxCount: number
 }
 
+// Schemas sent to the API so the reply is always valid JSON in this shape. They cannot express
+// counts or cross-field rules (answer among the options), so the parsers below still check them.
+const objectSchema = (properties: Record<string, unknown>) => ({
+  type: 'object', properties, required: Object.keys(properties), additionalProperties: false,
+})
+
+const listSchema = (items: unknown) => ({ type: 'array', items })
+
+export const EXERCISES_SCHEMA = objectSchema({
+  exercises: listSchema(objectSchema({
+    type:            { type: 'string', enum: EXERCISE_TYPES },
+    question:        { type: 'string' },
+    options:         listSchema(objectSchema({ key: { type: 'string', enum: EXERCISE_OPTION_KEYS }, text: { type: 'string' } })),
+    answer:          { type: 'string', enum: [...EXERCISE_OPTION_KEYS, ''] },
+    explanation:     { type: 'string' },
+    scaffolded_hint: { type: 'string' },
+  })),
+})
+
+export const EXERCISE_REVIEW_SCHEMA = objectSchema({
+  verdicts: listSchema(objectSchema({
+    index:   { type: 'integer' },
+    approve: { type: 'boolean' },
+    reason:  { type: 'string' },
+  })),
+})
+
+// The API does not guarantee the capitalization of enum values.
+const lowerCased = (value: unknown): unknown => typeof value === 'string' ? value.toLowerCase() : value
+
 const readOptions = (value: unknown, path: string): ExerciseOption[] => {
   const options = readList(value, path, EXERCISE_OPTION_KEYS.length).map((item, optionIndex): ExerciseOption => {
     const option = readObject(item, `${path}[${optionIndex}]`)
-    if (!isOneOf(EXERCISE_OPTION_KEYS, option.key)) throw invalidOutput(`${path}[${optionIndex}].key`, 'must be a, b, c or d')
-    return { key: option.key, text: readText(option.text, `${path}[${optionIndex}].text`) }
+    const key = lowerCased(option.key)
+    if (!isOneOf(EXERCISE_OPTION_KEYS, key)) throw invalidOutput(`${path}[${optionIndex}].key`, 'must be a, b, c or d')
+    return { key, text: readText(option.text, `${path}[${optionIndex}].text`) }
   })
   if (options.length < MIN_EXERCISE_OPTIONS) throw invalidOutput(path, `needs at least ${MIN_EXERCISE_OPTIONS} options`)
   if (new Set(options.map(option => option.key)).size !== options.length) throw invalidOutput(path, 'repeats a key')
@@ -164,14 +195,15 @@ const readExercise = (value: unknown, path: string): GeneratedExercise => {
   const question = readText(exercise.question, `${path}.question`)
   const explanation = optionalText(exercise.explanation) ?? ''
   const scaffoldedHint = optionalText(exercise.scaffolded_hint) ?? null
+  const type = lowerCased(exercise.type)
 
   // Metacognitive questions are open by design: no options and no answer key.
-  if (exercise.type === 'metacognitiva' && hasNoOptions(exercise.options)) {
+  if (type === 'metacognitiva' && hasNoOptions(exercise.options)) {
     return { question, options: [], answer: '', explanation, type: 'metacognitiva', scaffolded_hint: scaffoldedHint }
   }
 
   const options = readOptions(exercise.options, `${path}.options`)
-  const answerOption = options.find(option => option.key === exercise.answer)
+  const answerOption = options.find(option => option.key === lowerCased(exercise.answer))
   if (!answerOption) throw invalidOutput(`${path}.answer`, 'is not one of the options')
 
   return {
@@ -179,13 +211,13 @@ const readExercise = (value: unknown, path: string): GeneratedExercise => {
     options,
     answer:          answerOption.key,
     explanation,
-    type:            isOneOf(EXERCISE_TYPES, exercise.type) ? exercise.type : 'conceitual',
+    type:            isOneOf(EXERCISE_TYPES, type) ? type : 'conceitual',
     scaffolded_hint: scaffoldedHint,
   }
 }
 
 export const parseGeneratedExercises = (raw: string, limits: ExerciseOutputLimits): GeneratedExercise[] =>
-  readList(parseJson(raw, 'exercises'), 'exercises', limits.maxCount)
+  readList(readObject(parseJson(raw, 'exercises'), 'response').exercises, 'exercises', limits.maxCount)
     .map((exercise, exerciseIndex) => readExercise(exercise, `exercises[${exerciseIndex}]`))
 
 // ── Exercise review ───────────────────────────────────────────────────────────
@@ -199,7 +231,7 @@ export interface ExerciseReviewVerdict {
 // One verdict per generated question, exactly: a missing or repeated one would let an
 // unreviewed question through or drop a good one by accident.
 export const parseExerciseReview = (raw: string, questionCount: number): ExerciseReviewVerdict[] => {
-  const verdicts = readList(parseJson(raw, 'review'), 'review', questionCount).map((item, position): ExerciseReviewVerdict => {
+  const verdicts = readList(readObject(parseJson(raw, 'review'), 'response').verdicts, 'review', questionCount).map((item, position): ExerciseReviewVerdict => {
     const verdict = readObject(item, `review[${position}]`)
     const { index } = verdict
     if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= questionCount)
